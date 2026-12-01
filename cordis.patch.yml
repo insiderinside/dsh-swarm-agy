@@ -1,0 +1,4 @@
+- insert:
+    - id: swarm-agy
+      name: 'dsh-swarm-agy'
+      config: {}
