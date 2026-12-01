@@ -15,13 +15,15 @@
 
 ## 核心功能
 
-- **Overview（概览）**：展示集群目标、协调者叙述视图（`view.json` / `view.html`）或内置概览摘要。
+- **Overview（概览）**：默认显示内置概览摘要；有叙述者视图（`view.json` / `view.html`）时也可展示。设置 `SWARM_OVERVIEW=false` 可关闭内置概览。
 - **Board（消息板）**：实时展示 `board.jsonl` 消息流，支持关键词搜索、成员筛选、频道筛选以及 `@mention` 标签。
-- **Members 与成员抽屉（Member Drawer）**：读取 `members.json` 显示成员状态（`Active`、`Waiting`、`Killed`）、模型、最近 Transcript 活动及未读计数。点击任意成员即可打开 `#member-drawer`，查看 **Responses**、**Mentions** 和 **Transcript** 三个标签页。
-- **Graph 与回放（Replay）**：交互式 `@mention` 关系图谱，支持时间线回放控制。
-- **Raw 检查器**：直接查看原始 `members.json` 和 `board.jsonl` 数据。
+- **Members 与成员抽屉（Member Drawer）**：读取 `members.json` 显示成员状态（`Active`、`Waiting`、`Killed`）、模型、最近 Transcript 活动及未读计数。点击成员卡片打开 `#member-drawer`，查看 **Responses**、**Mentions** 和 **Transcript**；显式 Open 操作跳转到已存在的 DSH 会话，否则回退到抽屉。远端成员提示其所在主机，不在本机打开。
+- **Graph 与回放（Replay）**：交互式 `@mention` 关系图谱与时间线回放默认显示；设置 `SWARM_GRAPH_TAB=false` 可隐藏。
+- **Raw 检查器**：原始 `members.json` 和 `board.jsonl` 数据默认可查看；设置 `SWARM_RAW_TAB=false` 可隐藏。
 - **Swarm 选择器**：自动发现活跃集群，并支持在已发现的集群间切换。
 - **宿主主题同步**：自动同步 DSH 宿主的浅色/深色主题与 CSS 变量，兼容 `dsh-wallpaper-engine` 的透明背景模式。
+
+DSH Settings 中的 **Swarm Agy** 页面提供 **Overview**、**Graph & Replay** 和 **Raw Inspector** 三个开关，默认全部开启；保存后插件重新加载。环境变量 `SWARM_OVERVIEW`、`SWARM_GRAPH_TAB` 和 `SWARM_RAW_TAB` 仅作为独立运行后端时的默认值，已安装插件以 DSH Settings 为准。Overview 的像素蜜蜂图显示实际团队成员和有向 `@mention` 关系，不虚构占位成员或连线。
 
 ## 环境要求
 

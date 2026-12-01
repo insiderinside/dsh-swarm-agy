@@ -15,13 +15,15 @@ A DeepSeek Harness (DSH) web plugin reverse-engineered from the Antigravity (`ag
 
 ## Key Features
 
-- **Overview**: Displays the swarm goal, coordinator narrator view (`view.json` / `view.html`), or built-in overview summary.
+- **Overview**: Displays the built-in summary by default and the narrator view (`view.json` / `view.html`) when available; set `SWARM_OVERVIEW=false` to disable the built-in summary.
 - **Board**: Real-time `board.jsonl` message feed with search, agent filter, channel filter, and `@mention` chips.
-- **Members & Member Drawer**: Live member roster from `members.json` showing status (`Active`, `Waiting`, `Killed`), model, last transcript activity, and unread counts. Clicking any member opens `#member-drawer` with **Responses**, **Mentions**, and **Transcript** tabs.
-- **Graph & Replay**: Interactive `@mention` relationship graph with timeline replay controls.
-- **Raw Inspector**: Direct inspection of raw `members.json` and `board.jsonl` payloads.
+- **Members & Member Drawer**: Live member roster from `members.json` showing status (`Active`, `Waiting`, `Killed`), model, last transcript activity, and unread counts. Member cards open `#member-drawer` (**Responses**, **Mentions**, **Transcript**); explicit Open actions navigate to known DSH sessions, otherwise fall back to the drawer. Remote members show their host instead of navigating locally.
+- **Graph & Replay**: Interactive `@mention` relationship graph with timeline replay controls (on by default; set `SWARM_GRAPH_TAB=false` to hide).
+- **Raw Inspector**: Direct inspection of raw `members.json` and `board.jsonl` payloads (on by default; set `SWARM_RAW_TAB=false` to hide).
 - **Swarm Picker**: Auto-detects active swarms or lets you switch between discovered swarms.
 - **Host Theme Sync**: Automatically adapts light/dark theme and CSS variables from the DSH host, including transparent backgrounds with `dsh-wallpaper-engine`.
+
+The **Swarm Agy** page in DSH Settings exposes **Overview**, **Graph & Replay**, and **Raw Inspector** toggles. All three default to on; saving a toggle reloads the plugin. The corresponding environment variables remain defaults for standalone backend use; DSH Settings takes precedence in the installed plugin. The Overview's pixel-bee flight graph draws all live team members and actual directed `@mention` edges; it does not invent placeholder workers or links.
 
 ## Requirements
 

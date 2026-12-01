@@ -136,6 +136,7 @@
 .pane .o2-wchip.bee .beewrap { display: inline-flex; align-items: center; flex: none; }
 .pane .o2-wchip.bee .beebox { --cell: 1px; width: 22px; height: 18px; }
 .pane .o2-wchip.bee .gsh { display: none; }
+.pane .o2-wchip .o2-wname { min-width: 0; max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
 .pane .o2-wchip.more { padding: 0 6px; color: var(--o2-muted); }
 .pane .o2-tprog { display: inline-flex; align-items: center; gap: 5px; height: 19px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--o2-muted); font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--o2-info) 12%, transparent); flex: none; }
 .pane .o2-tprog.rev { color: var(--o2-info); }
@@ -167,6 +168,9 @@
 .pane .o2-donelist li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid color-mix(in srgb, var(--o2-border) 55%, transparent); }
 .pane .o2-donelist li:first-child { border-top: 0; }
 .pane .o2-donem { flex: 1; min-width: 0; }
+.pane .o2-task-open { all: unset; display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: pointer; border-radius: 4px; }
+.pane .o2-task-open:hover { text-decoration: underline; }
+.pane .o2-task-open:focus-visible { outline: 2px solid var(--o2-info); outline-offset: 2px; }
 .pane .o2-donem b { display: block; font-size: 12.5px; font-weight: 500; color: var(--o2-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane .o2-donem span { display: block; font-size: 11.5px; color: var(--o2-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane .o2-doneempty { margin: 6px 0 2px; font-size: 12.5px; color: var(--o2-muted); }
@@ -176,7 +180,7 @@
 /* Threads */
 .pane .o2 .o2-threads { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
 .pane .o2 .o2-threads > .o2-h { margin-bottom: 2px; }
-.pane .o2-th { padding: 10px 12px 12px; border-radius: 10px; background: var(--o2-card); border: 1px solid var(--o2-border); margin: 0; }
+.pane .o2-th { min-width: 0; overflow: hidden; padding: 10px 12px 12px; border-radius: 10px; background: var(--o2-card); border: 1px solid var(--o2-border); margin: 0; }
 .pane .o2-th.stuck { border-color: color-mix(in srgb, var(--o2-bad) 35%, var(--o2-border)); }
 .pane .o2-th.needs, .pane .o2-th.waiting { border-color: color-mix(in srgb, var(--o2-warn) 40%, var(--o2-border)); }
 .pane .o2-th.done { background: transparent; }
@@ -189,7 +193,7 @@
 .pane .o2-thd.running { background: var(--o2-info); }
 .pane .o2-thd.done { background: var(--o2-ok); }
 .pane .o2-tht { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-.pane .o2-tht b { font-size: 14px; font-weight: 600; color: var(--o2-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane .o2-tht b { min-width: 0; font-size: 14px; font-weight: 600; color: var(--o2-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane .o2-tht em { font-style: normal; font-size: 12px; color: var(--o2-muted); white-space: nowrap; }
 .pane .o2-th.needs .o2-tht em, .pane .o2-th.waiting .o2-tht em { color: var(--o2-warn); }
 .pane .o2-th.stuck .o2-tht em { color: var(--o2-bad); }
@@ -218,7 +222,7 @@
 .pane .o2-ask.issue:hover { background: color-mix(in srgb, var(--o2-bad) 11%, transparent); }
 .pane .o2-ask.issue .o2-askd { background: var(--o2-bad); }
 .pane .o2-tasks { list-style: none; margin: 10px 0 0 16px; padding: 8px 0 0; border-top: 1px solid var(--o2-border); display: flex; flex-direction: column; gap: 6px; }
-.pane .o2-tasks li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--o2-fg2); min-height: 22px; }
+.pane .o2-tasks li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--o2-fg2); min-height: 22px; }
 .pane .o2-tasks li.done .o2-tt { color: var(--o2-muted); }
 .pane .o2-tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane .o2-ti { width: 14px; height: 14px; flex: none; border-radius: 999px; display: grid; place-items: center; font-size: 9px; font-weight: 700; }
@@ -226,6 +230,7 @@
 .pane .o2-ti.running { border: 2px solid var(--o2-info); border-right-color: transparent; box-sizing: border-box; animation: o2spin 1.2s linear infinite; }
 .pane .o2-ti.blocked { border: 2px solid var(--o2-warn); box-sizing: border-box; }
 .pane .o2-ti.queued { border: 1.5px dashed var(--o2-faint); box-sizing: border-box; }
+.pane .o2-ti.review { border: 2px solid var(--o2-info); box-sizing: border-box; }
 @keyframes o2spin { to { transform: rotate(360deg); } }
 .pane .o2-threads + .o2-team { margin-top: 20px; }
 
@@ -308,10 +313,14 @@
 /* First-run onboarding: the coordinator hands tasks (gold dots) to three
    workers, who post back (their own color) along the same paths. */
 .pane .o2-onb { padding: 8px 0 4px; text-align: center; }
-.pane .o2-onb-stage { position: relative; width: 320px; height: 156px; margin: 4px auto 14px; }
+.pane .o2-onb-stage { position: relative; width: 320px; height: 156px; margin: 4px auto 14px; max-width: none; }
+.pane .o2-onb { overflow-x: auto; }
 .pane .o2-onb-paths { position: absolute; inset: 0; overflow: visible; }
 .pane .o2-onb-lines path { fill: none; stroke: var(--o2-border, rgba(127,127,127,.3)); stroke-width: 1.5; stroke-dasharray: 3 5; }
 .pane .o2-onb .o2-mav.bee { position: absolute; margin: 0; }
+.pane .o2-onb .o2-mav.bee { border: 0; padding: 0; background: transparent; cursor: pointer; color: var(--o2-fg); }
+.pane .o2-onb .o2-mav.bee:focus-visible { outline: 2px solid var(--o2-info); outline-offset: 2px; }
+.pane .o2-flight-label { display: block; position: relative; margin-top: -9px; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .pane .o2-onb-w { animation: o2-bob 2.6s ease-in-out infinite; }
 .pane .o2-onb-w.s1 { animation-delay: -.9s; }
 .pane .o2-onb-w.s2 { animation-delay: -1.7s; }

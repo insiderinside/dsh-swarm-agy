@@ -291,7 +291,7 @@
     return html;
   }
 
-  const canOpenConversation = () => true;
+  const canOpenConversation = () => !!window.sidecar?.ui?.toggleConversation;
   const drawer = { member: null, tab: 'responses', data: null };
 
   function closeMemberDrawer() {
@@ -414,18 +414,34 @@
   function openConversation(convId) {
     if (!convId) return;
     const target = members().find((m) => m.conversation_id === convId || m.conversationId === convId || m.name === convId);
-    if (target) {
-      openMemberDrawer(target.name);
+    if (target?.local === false) {
+      toast(`${target.name} runs on ${target.owner?.label || 'another machine'}; open it there.`);
       return;
     }
-    const remote = members().find((m) => m.conversation_id === convId && m.local === false);
-    if (remote) {
-      toast(`${remote.name} runs on ${remote.owner?.label || 'another machine'}; open it there.`);
+    if (target) {
+      if (target.conversation_id && window.sidecar?.ui?.toggleConversation) {
+        window.sidecar.ui.toggleConversation(target.conversation_id);
+      } else {
+        openMemberDrawer(target.name);
+      }
       return;
     }
     if (window.sidecar?.ui?.toggleConversation)
       window.sidecar.ui.toggleConversation(convId);
   }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return;
+    if (event.data?.type === 'dsh-swarm-open-unavailable') {
+      const target = members().find((m) => m.conversation_id === event.data.conversationId);
+      if (target?.local !== false) {
+        if (target) openMemberDrawer(target.name);
+        else toast('Conversation is not available in DSH.');
+      }
+    } else if (event.data?.type === 'dsh-swarm-file-unavailable') {
+      toast('File preview is not available in DSH Swarm Agy.');
+    }
+  });
 
   // Who a post calls on: explicit roster mentions, plus (optionally) everyone
   // but the poster and role workers for @all.
@@ -1642,7 +1658,7 @@
       window.open(a.target, '_blank', 'noopener,noreferrer');
     } else if (a.type === 'file') {
       const uri = state.snap.allowedFiles[a.target];
-      if (window.sidecar?.ui?.toggleAuxPane) window.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri });
+      if (window.sidecar?.ui?.toggleAuxPane) window.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri, conversationId: state.snap.id });
       else toast('Opening files needs the app.');
     }
   }

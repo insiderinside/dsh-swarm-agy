@@ -63,17 +63,12 @@ const QUOTA_RE = /RESOURCE_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.
 const HOST_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 const URL_HOSTS = ['docs.google.com', ...readUrlHosts(join(__dirname, 'url_hosts.json'))];
 
-// The Overview drawn without a narrator (from the coordinator's plan.json and
-// screenshots workers flag) is on where the language server sets
-// SWARM_OVERVIEW=true, from the enable-swarm-overview flag (see sidecar.json).
-// Without it the pane keeps the narrator's Overview.
-const BUILTIN_OVERVIEW = process.env.SWARM_OVERVIEW !== 'false';
-
-// The Graph and Raw tabs are shown only where the language server sets
-// SWARM_GRAPH_TAB=true / SWARM_RAW_TAB=true, from the enable-swarm-graph-tab
-// and enable-swarm-raw-tab flags (see sidecar.json).
-const GRAPH_TAB = process.env.SWARM_GRAPH_TAB !== 'false';
-const RAW_TAB = process.env.SWARM_RAW_TAB !== 'false';
+// Defaults for standalone use; the DSH Host passes its Settings values per request.
+const defaultTabs = () => ({
+  overview: process.env.SWARM_OVERVIEW !== 'false',
+  graph: process.env.SWARM_GRAPH_TAB !== 'false',
+  raw: process.env.SWARM_RAW_TAB !== 'false',
+});
 
 // Boards that live outside the swarm dir (members on several machines). A
 // build that has them describes them in remote_board.json next to this file:
@@ -799,7 +794,7 @@ function canonicalFile(target, root) {
 }
 
 // A file board: members.json and board.jsonl in the swarm dir.
-function snapshot(appData, id) {
+function snapshot(appData, id, tabs) {
   const dir = swarmDir(appData, id);
   const membersFile = readCached(join(dir, 'members.json'));
   const boardFile = readCached(join(dir, 'board.jsonl'));
@@ -808,7 +803,7 @@ function snapshot(appData, id) {
     msgs: parseBoard(boardFile.text),
     sourceKey: `${membersFile.mtime}:${membersFile.size}|${boardFile.mtime}:${boardFile.size}`,
     raw: { members: membersFile.text || '', board: boardFile.text || '' },
-  });
+  }, tabs);
 }
 
 // For "@#channel" addressing: a function (message index, text) ->
@@ -839,7 +834,7 @@ function channelAddressees(roster, names, msgs, channels) {
 // members.json shape) and board messages, whichever backend they came from.
 // remote (remote boards only) adds owner badges, phases and last-seen; a file
 // board's snapshot has exactly the fields it always had.
-function buildSnapshot(appData, id, dir, { roster, msgs, sourceKey, raw, remote = null }) {
+function buildSnapshot(appData, id, dir, { roster, msgs, sourceKey, raw, remote = null }, tabs = defaultTabs()) {
   // The title can arrive later from agentapi, so it is part of the etag.
   const title = roster.title || convTitle(id);
   const head = msgs.length ? Number(msgs[msgs.length - 1].seq) || msgs.length : 0;
@@ -851,8 +846,8 @@ function buildSnapshot(appData, id, dir, { roster, msgs, sourceKey, raw, remote 
   const vf = readView(appData, id, dir, narratorName ? roster.members[narratorName] : null);
   // The coordinator's plan (goal, threads, task names), used when no narrator
   // has written a view.json.
-  const posted = BUILTIN_OVERVIEW ? postedFrames(roster, msgs) : [];
-  const pf = BUILTIN_OVERVIEW ? readCached(join(dir, 'plan.json'), VIEW_MAX_BYTES) : { size: -1 };
+  const posted = tabs.overview ? postedFrames(roster, msgs) : [];
+  const pf = tabs.overview ? readCached(join(dir, 'plan.json'), VIEW_MAX_BYTES) : { size: -1 };
   let plan = null;
   if (pf.size >= 0 && !pf.tooLarge) {
     try {
@@ -989,9 +984,9 @@ function buildSnapshot(appData, id, dir, { roster, msgs, sourceKey, raw, remote 
     view: vf.view,
     ...(plan ? { plan } : {}),
     ...(posted.length ? { frames: posted } : {}),
-    ...(BUILTIN_OVERVIEW ? { builtinOverview: true } : {}),
-    ...(GRAPH_TAB ? { graphTab: true } : {}),
-    ...(RAW_TAB ? { rawTab: true } : {}),
+    ...(tabs.overview ? { builtinOverview: true } : {}),
+    ...(tabs.graph ? { graphTab: true } : {}),
+    ...(tabs.raw ? { rawTab: true } : {}),
     allowedFiles,
     urlHosts: URL_HOSTS,
     systemAttention: systemAttention(members, now),
@@ -1366,7 +1361,7 @@ function remoteMemberFields(m, lastPostTs) {
   };
 }
 
-function remoteSnapshot(appData, id, anchor) {
+function remoteSnapshot(appData, id, anchor, tabs) {
   const w = remoteWatch(anchor);
   const owners = new Map(); // label -> kind
   for (const m of Object.values(w.roster.members)) {
@@ -1391,7 +1386,7 @@ function remoteSnapshot(appData, id, anchor) {
       board: w.messages.map((m) => JSON.stringify(m)).join('\n') + (w.messages.length ? '\n' : ''),
     },
     remote: { source, channels: w.channels || null },
-  });
+  }, tabs);
 }
 
 // ---------------------------------------------------------------------------
@@ -1458,7 +1453,7 @@ export function listAvailableSwarms(opts = {}) {
   return items;
 }
 
-function computeLocalEtag(appData, swarm, member) {
+function computeLocalEtag(appData, swarm, member, tabs = defaultTabs()) {
   const dir = swarmDir(appData, swarm);
   const mStat = statOf(join(dir, 'members.json'));
   const bStat = statOf(join(dir, 'board.jsonl'));
@@ -1470,7 +1465,7 @@ function computeLocalEtag(appData, swarm, member) {
   const trKeys = names.map((n) => `${n}:${transcripts.get(n).key}`).join(',');
   const narratorName = pickNarrator(roster);
   const vf = readView(appData, swarm, dir, narratorName ? roster.members[narratorName] : null);
-  const pf = BUILTIN_OVERVIEW ? statOf(join(dir, 'plan.json')) : { mtime: undefined, size: -1 };
+  const pf = tabs.overview ? statOf(join(dir, 'plan.json')) : { mtime: undefined, size: -1 };
   const allowedFiles = allowedFilesOf(appData, vf.view.json);
   const now = Date.now();
   const stuckKeys = names.map((n) => {
@@ -1479,10 +1474,10 @@ function computeLocalEtag(appData, swarm, member) {
     return `${f ? f.kind : ''}${mt && now - mt > STUCK_MS ? 's' : ''}`;
   }).join(',');
   const snapEtag = `${sourceKey}|${title}|${trKeys}|${vf.etag}|${pf.mtime}:${pf.size}|${Object.keys(allowedFiles).join('\0')}|${stuckKeys}`;
-  return `${swarm}|${member || ''}|${snapEtag}`;
+  return `${swarm}|${member || ''}|${snapEtag}|${Number(!!tabs.overview)}${Number(!!tabs.graph)}${Number(!!tabs.raw)}`;
 }
 
-export function getSwarmData(query = {}) {
+export function getSwarmData(query = {}, tabs = defaultTabs()) {
   let conv = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
   if (conv === 'auto' || !conv) {
     const list = listAvailableSwarms();
@@ -1494,13 +1489,13 @@ export function getSwarmData(query = {}) {
   const { appData, swarm, member, remote } = resolve(conv);
   if (!swarm) return { conversationId: conv, swarm: null, member: null };
   if (query.etag && !remote) {
-    const lightEtag = computeLocalEtag(appData, swarm, member);
+    const lightEtag = computeLocalEtag(appData, swarm, member, tabs);
     if (query.etag === lightEtag) {
       return { conversationId: conv, swarm, member, unchanged: true, etag: lightEtag };
     }
   }
-  const snap = remote ? remoteSnapshot(appData, swarm, remote) : snapshot(appData, swarm);
-  const etag = `${swarm}|${member || ''}|${snap.etag}`;
+  const snap = remote ? remoteSnapshot(appData, swarm, remote, tabs) : snapshot(appData, swarm, tabs);
+  const etag = `${swarm}|${member || ''}|${snap.etag}|${Number(!!tabs.overview)}${Number(!!tabs.graph)}${Number(!!tabs.raw)}`;
   if (query.etag && query.etag === etag) {
     return { conversationId: conv, swarm, member, unchanged: true, etag };
   }
@@ -1582,7 +1577,7 @@ export function getMemberDetail(query = {}) {
   };
 }
 
-export function getFrameData(query = {}) {
+export function getFrameData(query = {}, tabs = defaultTabs()) {
   const conv = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
   const target = typeof query.path === 'string' ? query.path : '';
   if (!conv || !ID_RE.test(conv) || !target) return { status: 404 };
@@ -1592,7 +1587,7 @@ export function getFrameData(query = {}) {
   const narratorName = roster ? pickNarrator(roster) : null;
   const view = readView(appData, swarm, swarmDir(appData, swarm), narratorName ? roster.members[narratorName] : null).view?.json;
   const frames = Array.isArray(view?.reel?.frames) ? view.reel.frames : [];
-  const listed = frames.some((f) => f && f.path === target) || (BUILTIN_OVERVIEW && !frames.length &&
+  const listed = frames.some((f) => f && f.path === target) || (tabs.overview && !frames.length &&
     postedFrames(roster || { members: {} }, remote ? remoteWatch(remote).messages :
       parseBoard(readCached(join(swarmDir(appData, swarm), 'board.jsonl')).text)).some((f) => f.path === target));
   if (!listed) return { status: 404 };

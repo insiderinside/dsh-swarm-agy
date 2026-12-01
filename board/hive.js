@@ -167,7 +167,7 @@
     return `<span class="o2-wchips">${list.map(n=>{
       const m = sc && sc.members && sc.members[n];
       const st = (sc && !sc.finished && m && !m.killed && m.status==='working') ? 'working' : 'landed';
-      return `<span class="o2-wchip bee" title="@${esc(n)}">${spriteTag(n, st)}<span>${esc(n)}</span></span>`;
+      return `<span class="o2-wchip bee" title="@${esc(n)}">${spriteTag(n, st)}<span class="o2-wname">${esc(n)}</span></span>`;
     }).join('')}${extra>0?`<span class="o2-wchip more">+${extra}</span>`:''}</span>`;
   }
 
@@ -215,6 +215,7 @@
     const ph = sc.phase && sc.phase.total > 1 ? `<span class="o2-runph">${esc(sc.phase.label)} · ${sc.phase.index}/${sc.phase.total}</span>` : '';
     const rows = vis.map(({w, st})=>{
       const c = itemCopy(w.id, w.title, w.note);
+      const visual = w.rawState==='review' && st==='running' ? 'review' : st;
       const note = cleanNote(w.note, c.line);
       // An owner at work shows its live step; the narrator's note stays in the tooltip.
       const lm = st==='running' ? (w.owners||[]).map(n=>sc.members[n]).find(m=>m && !m.killed && m.live) : null;
@@ -223,11 +224,11 @@
       const noteHtml = lm
         ? `<p class="o2-runnote o2-live" data-testid="swarm-running-activity" title="${esc(liveTip(lm.live) + extra)}">${liveText(lm.live)}</p>`
         : (note ? `<p class="o2-runnote" title="${esc(w.note||note)}">${esc(note)}</p>` : '');
-      return `<li class="o2-runrow ${st}">
-        <span class="o2-ti ${st}" aria-label="${st}"></span>
+      return `<li class="o2-runrow ${visual}">
+        <span class="o2-ti ${visual}" aria-label="${visual}"></span>
         <div class="o2-runmain">
           <div class="o2-runtop">
-            <b class="o2-runt">${esc(c.title)}</b>
+            <button type="button" class="o2-task-open o2-runt" data-open-member="${esc(sc.members[w.owners[0]]?.rawName||w.owners[0]||'coordinator')}" aria-label="Buka task ${visual}: ${esc(c.title)}">${esc(c.title)}</button>
             ${taskProgressPill(w)}
             ${workerBadges(w.owners, 2, sc)}
           </div>
@@ -272,13 +273,13 @@
       ? `<ul class="o2-donelist">${visDone.map(w=>{
           const c = itemCopy(w.id, w.title, w.note);
           const sub = c.line || cleanNote(w.note, '');
-          return `<li><span class="o2-ti done" aria-label="done">✓</span><div class="o2-donem"><b>${esc(c.title)}</b>${sub?`<span>${esc(sub)}</span>`:''}</div>${workerBadges(w.owners, 2, sc)}</li>`;
+           return `<li><span class="o2-ti done" aria-label="done">✓</span><button type="button" class="o2-task-open" data-open-member="${esc(sc.members[w.owners[0]]?.rawName||w.owners[0]||'coordinator')}" aria-label="Buka task selesai: ${esc(c.title)}"><span class="o2-donem"><b>${esc(c.title)}</b>${sub?`<span>${esc(sub)}</span>`:''}</span></button>${workerBadges(w.owners, 2, sc)}</li>`;
         }).join('')}</ul>${more>0?`<button class="o2-more" data-o2="doneAll">${ui('more').replace('{n}', more)}</button>`:''}`
       : `<p class="o2-doneempty">No tasks completed yet.</p>`;
     const queuedBody = queuedWs.length
       ? `<div class="o2-queuedsub"><div class="o2-qhdr">Up next · ${queuedWs.length}</div><ul class="o2-donelist queued">${queuedWs.slice(0,6).map(w=>{
           const c = itemCopy(w.id, w.title, w.note);
-          return `<li><span class="o2-ti queued" aria-label="queued"></span><div class="o2-donem"><b>${esc(c.title)}</b></div>${workerBadges(w.owners, 2, sc)}</li>`;
+           return `<li><span class="o2-ti queued" aria-label="queued"></span><button type="button" class="o2-task-open" data-open-member="${esc(sc.members[w.owners[0]]?.rawName||w.owners[0]||'coordinator')}" aria-label="Buka task berikutnya: ${esc(c.title)}"><span class="o2-donem"><b>${esc(c.title)}</b></span></button>${workerBadges(w.owners, 2, sc)}</li>`;
         }).join('')}</ul></div>`
       : '';
     return `<section class="o2-prog ${open?'open':''}">
@@ -397,7 +398,7 @@
       const asks = [...r.asks, ...r.issues].map(a=>{ const c=itemCopy(a.id, a.title, a.why); const on = (a.wait==='coordinator' && r.t.id!=='t-waiting' && !r.ws.some(w=>w.owners.includes(a.from))) ? `<span class="o2-askon">${esc(waitOn('coordinator'))}</span>` : '';
         // Opens the cited post on the Board (app.js handles data-ov-seq), else the member it is from.
         return `<button type="button" class="o2-ask ${a.wait==='issue'?'issue':''}" ${a.post ? `data-ov-seq="${a.post}"` : `data-open-member="${esc(a.from)}"`}><span class="o2-askd" aria-hidden="true"></span><span class="o2-askb"><b>${esc(c.title)}</b><span class="o2-askl">${esc(c.line)}</span>${on}</span></button>`; }).join('');
-      const tasks = r.ws.slice().sort((a,b)=>({blocked:0,running:1,queued:2,done:3}[stOf(a)]-({blocked:0,running:1,queued:2,done:3}[stOf(b)]))).map(w=>{ const s=stOf(w); const c=itemCopy(w.id, w.title, w.note); return `<li class="${s}"><span class="o2-ti ${s}" aria-label="${s}">${ICON[s]}</span><span class="o2-tt">${esc(c.title)}${waiterOf(w) ? `<span class="o2-tw">${esc(waitOn(waiterOf(w)))}</span>` : ''}</span>${taskProgressPill(w)}${workerBadges(w.owners, 2, sc)}</li>`; }).join('');
+       const tasks = r.ws.slice().sort((a,b)=>({blocked:0,running:1,queued:2,done:3}[stOf(a)]-({blocked:0,running:1,queued:2,done:3}[stOf(b)]))).map(w=>{ const s=stOf(w); const visual=w.rawState==='review' && s==='running' ? 'review' : s; const c=itemCopy(w.id, w.title, w.note); return `<li class="${visual}"><span class="o2-ti ${visual}" aria-label="${visual}">${ICON[visual]||''}</span><button type="button" class="o2-task-open" data-open-member="${esc(sc.members[w.owners[0]]?.rawName||w.owners[0]||'coordinator')}" aria-label="Buka task ${visual}: ${esc(c.title)}"><span class="o2-tt">${esc(c.title)}${waiterOf(w) ? `<span class="o2-tw">${esc(waitOn(waiterOf(w)))}</span>` : ''}</span></button>${taskProgressPill(w)}${workerBadges(w.owners, 2, sc)}</li>`; }).join('');
       const head = `<span class="o2-thd ${r.state}" aria-hidden="true"></span>
           <span class="o2-tht"><b>${esc(r.t.title)}</b>${labelOf(r) !== r.t.title ? `<em>${esc(labelOf(r))}</em>` : ''}</span>
           <span class="o2-thc">${sum ? `${miniBar(r.n)}<span>${r.n.done}/${sum}</span>` : `<span>${r.asks.length + r.issues.length}</span>`}</span>`;
@@ -543,30 +544,48 @@
     </div>`;
   }
 
-  // First run: no narrator view and no worker has posted yet. Shows how a swarm
-  // works with the swarm's own bees (placeholders until workers join).
+  // Draw actual swarm members and their directed mention paths, also after the first post.
+  function swarmFlight(sc){
+    const ws = people(sc).filter(([n,x])=>n!=='coordinator' && !x.killed).map(([n])=>n);
+    const cols = Math.max(1, Math.ceil(ws.length / 6));
+    const height = Math.max(156, Math.min(6, ws.length) * 56 + 28);
+    const width = 320 + (cols-1)*128;
+    const nodes = new Map([['coordinator', {x:58,y:height/2}], ...ws.map((n,i)=>[n,{x:254+Math.floor(i/6)*128,y:42+(i%6)*56}])]);
+    const links = sc.links;
+    const paths = links.filter(({from,to})=>nodes.has(from) && nodes.has(to) && from!==to).map(({from,to},i)=>{
+      const a=nodes.get(from), b=nodes.get(to);
+      const d=`M${a.x} ${a.y} C${(a.x+b.x)/2} ${a.y} ${(a.x+b.x)/2} ${b.y} ${b.x} ${b.y}`;
+      const active = !sc.finished && sc.members[from]?.status === 'working';
+      return `<path id="o2-onb-p${i}" d="${d}"/>${active ? `<circle r="3" fill="${tcol(from)}"><animateMotion dur="2.4s" begin="${i*.3}s" repeatCount="indefinite"><mpath href="#o2-onb-p${i}"/></animateMotion></circle>` : ''}`;
+    });
+    const bee = (n, cls, style) => {
+      const m = sc.members[n] || {};
+      const done = sc.finished || (m.last && /^\s*(?:@[\w-]+[\s,:–—-]*)*(?:\*\*|\*|`|_)?\[done\]/i.test(m.last.text || '')) ||
+        !!(sc.workstreams?.length && sc.workstreams.filter(w=>w.owners.includes(n)).length && sc.workstreams.filter(w=>w.owners.includes(n)).every(w=>w.state==='done'));
+      const working = !done && m.status === 'working';
+      const label = done ? 'Selesai' : working ? 'Berjalan' : m.status === 'needs_you' ? 'Perlu tindakan' : 'Menunggu';
+      const raw = m.rawName || n;
+      return `<button type="button" class="o2-mav bee ${cls}" style="${hexBG(n)};${style}" data-open-member="${esc(raw)}" title="${esc(n)} · ${label}" aria-label="${esc(n)} · ${label}">${spriteTag(n, working?'working':'landed')}<span class="o2-flight-label">${label}</span></button>`;
+    };
+    return `<div class="o2-onb-stage" style="width:${width}px;height:${height}px">
+        <svg class="o2-onb-paths" aria-hidden="true" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
+          <g class="o2-onb-lines">${paths.join('')}</g>
+        </svg>
+        ${bee('coordinator', 'o2-onb-q', `left:24px;top:${height/2-22}px`)}
+        ${ws.map((n,i)=>bee(n, 'o2-onb-w', `left:${220+Math.floor(i/6)*128}px;top:${20+(i%6)*56}px;animation-delay:-${(i*.43).toFixed(2)}s`)).join('')}
+      </div>`;
+  }
+  // First run: show instructions alongside swarm graph.
   function onboardView(sc){
-    const real = people(sc).filter(([n,x])=>n!=='coordinator' && !x.killed).map(([n])=>n).slice(0,3);
-    const ws = [...real, ...['worker-a','worker-b','worker-c']].slice(0,3);
-    const Y = [30, 78, 126];
-    const path = (y,i) => `<path id="o2-onb-p${i}" d="M84 78 C150 78 160 ${y} 226 ${y}"/>`;
-    const dot = (i, fill, back, begin) => `<circle r="3" fill="${fill}" opacity="0"><animateMotion dur="2.4s" begin="${begin}s" repeatCount="indefinite" keyPoints="${back?'1;0':'0;1'}" keyTimes="0;1" calcMode="linear"><mpath href="#o2-onb-p${i}"/></animateMotion><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.85;1" dur="2.4s" begin="${begin}s" repeatCount="indefinite"/></circle>`;
-    const bee = (n, cls, style) => `<span class="o2-mav bee ${cls}" style="${hexBG(n)};${style}">${spriteTag(n,'working')}</span>`;
+    const ws = people(sc).filter(([n,x])=>n!=='coordinator' && !x.killed).map(([n])=>n);
     const icon = n => `<span class="o2-onb-i" style="${hexBG(n)}"><img src="${beeImg(n)}" alt="" width="22" height="18"></span>`;
     return `<section class="o2-onb" data-testid="swarm-onboarding">
-      <div class="o2-onb-stage" aria-hidden="true">
-        <svg class="o2-onb-paths" viewBox="0 0 320 156" width="320" height="156">
-          <g class="o2-onb-lines">${Y.map(path).join('')}</g>
-          ${ws.map((n,i)=>dot(i, tcol('coordinator'), false, i*0.8) + dot(i, tcol(n), true, i*0.8+1.2)).join('')}
-        </svg>
-        ${bee('coordinator', 'o2-onb-q', 'left:24px;top:56px')}
-        ${ws.map((n,i)=>bee(n, `o2-onb-w s${i}`, `left:236px;top:${Y[i]-22}px`)).join('')}
-      </div>
+      ${swarmFlight(sc)}
       <h2 class="o2-onb-h">Your swarm is starting</h2>
       <ol class="o2-onb-steps">
         <li>${icon('coordinator')}<div><b>One goal</b><span>The coordinator splits it into tasks.</span></div></li>
-        <li>${icon(ws[0])}<div><b>Many workers</b><span>Each takes a task, and they run in parallel.</span></div></li>
-        <li>${icon(ws[1])}<div><b>One board</b><span>Updates land here. You step in only when asked.</span></div></li>
+        <li>${icon(ws[0]||'coordinator')}<div><b>Many workers</b><span>Each takes a task, and they run in parallel.</span></div></li>
+        <li>${icon(ws[1]||ws[0]||'coordinator')}<div><b>One board</b><span>Updates land here. You step in only when asked.</span></div></li>
       </ol>
       <p class="o2-onb-wait"><span class="animate-shimmer-text">Waiting for the first update</span></p>
     </section>`;
@@ -617,6 +636,7 @@
         ${list.length ? `<div class="o2-cards">${vis.map(card).join('')}</div>${more>0?`<button class="o2-more" data-o2="${k}">${ui('more').replace('{n}',more)}</button>`:''}` : `<p class="o2-none">${ui(none)}</p>`}</section>`; };
 
     if(sc.starting) return `<div class="o2">${sourceChip(sc.source, true)}${onboardView(sc)}${team}</div>`;
+    const flight = sc.links.length ? `<section class="o2-onb" aria-label="Swarm communication graph">${swarmFlight(sc)}</section>` : '';
     // One layout for every swarm: goal, running, done, timeline, threads, the
     // team. Without narrator or plan threads, the tasks sit in one group.
     // Builds without the built-in Overview keep the card layout until a
@@ -632,10 +652,10 @@
       const waits = new Map(); const bump = n => waits.set(n, (waits.get(n)||0)+1);
       waiting.forEach(()=>bump('coordinator'));
       run.forEach(({w})=>{ const x = w.state==='blocked' ? w.blocked_on : (sc.members[w.owners[0]]||{}).waiting_on; if(x && (w.state==='blocked' || stOf(w)==='blocked')) bump(x); });
-      return `<div class="o2">${sourceChip(sc.source, true)}${needs.length ? branch('needs', needs, 'none_needs', 3) : ''}${waiting.length ? branch('waiting', waiting, 'none_waiting', 3) : ''}${stuck.length ? branch('stuck', stuck, 'none_stuck', 3) : ''}${runningCard(sc, run, '', '', '') || branch('running', running, 'none_running', 3)}${progressCard(sc, tot, done, queued, null, needs.length, waitChips(waits, stuck.length))}${reelCard(sc)}${team}</div>`;
+       return `<div class="o2">${sourceChip(sc.source, true)}${flight}${needs.length ? branch('needs', needs, 'none_needs', 3) : ''}${waiting.length ? branch('waiting', waiting, 'none_waiting', 3) : ''}${stuck.length ? branch('stuck', stuck, 'none_stuck', 3) : ''}${runningCard(sc, run, '', '', '') || branch('running', running, 'none_running', 3)}${progressCard(sc, tot, done, queued, null, needs.length, waitChips(waits, stuck.length))}${reelCard(sc)}${team}</div>`;
     }
     const v = threadsView(sc, TM || {goal: sc.goal, threads: []});
-    return `<div class="o2">${sourceChip(sc.source, true)}${v.goal}${v.running}${v.progress}${v.reel}<section class="o2-threads"><h3 class="o2-h">${ui('threads')}</h3>${v.threads}</section>${team}</div>`;
+    return `<div class="o2">${sourceChip(sc.source, true)}${flight}${v.goal}${v.running}${v.progress}${v.reel}<section class="o2-threads"><h3 class="o2-h">${ui('threads')}</h3>${v.threads}</section>${team}</div>`;
   }
 
   /* ---------- render ---------- */
@@ -922,7 +942,8 @@
       builtin: snap.builtinOverview === true,
       starting: snap.builtinOverview === true && !finished && !narratorView && !attention.length && !P.some(p=>p.a!=='coordinator'),
       latest: lastP?{agent:lastP.a,seq:lastP.s,time:lastP.t,text:lastP.x}:{agent:'coordinator',seq:0,time:nowIso,text:''},
-      attention, workstreams, members,
+       attention, workstreams, members,
+       links: (Array.isArray(snap.edges) ? snap.edges : []).map(e=>({from:key(e.from),to:key(e.to)})),
       source: snap.source && typeof snap.source==='object' ? snap.source : null,
       // Progress reel (UI work only): frames the narrator picked; images come from /api/frame.
       reel: (()=>{ const fr=(vj.reel && Array.isArray(vj.reel.frames) && vj.reel.frames.length) ? vj.reel.frames : (Array.isArray(snap.frames) ? snap.frames : []); const conv=snap.conversationId||''; const tok=new URLSearchParams(location.search).get('token')||'';
@@ -939,6 +960,8 @@
   const ROOTS = new Map();   // container element -> {root, view, etag}
   function sync() { ROOTS.forEach((r, el) => { const tab = el.closest('.tab-body'); if (r.root.isConnected && (!tab || tab.classList.contains('active'))) render(r.root, r.view); }); }
   window.SwarmHive = Object.assign(window.SwarmHive || {}, {
+    // Pure graph markup for regression checks; the live Overview uses the same renderer.
+    flightHtml: swarmFlight,
     // Agent color shared with the Board avatars, so a name has one color everywhere.
     colorOf(n) { return tcol(n === (window.SwarmHive.leadName || 'coordinator') ? 'coordinator' : n); },
     // Board avatar: the member's bee on its tile color (the coordinator wears the crown).

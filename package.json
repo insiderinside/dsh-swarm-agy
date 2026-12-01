@@ -39,6 +39,9 @@
     "README.md",
     "README.zh-CN.md"
   ],
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.2"
+  },
   "peerDependencies": {
     "cordis": "^4.0.0-rc.7"
   }

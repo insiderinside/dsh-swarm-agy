@@ -3,6 +3,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import {
   allowedFilesOf,
@@ -15,7 +16,7 @@ import {
   readView,
 } from '../board/backend.mjs';
 import { mentionsOf } from '../board/channels.mjs';
-import { isTrustedRequest } from '../lib/index.js';
+import { apply, isTrustedRequest } from '../lib/index.js';
 
 const execFileAsync = promisify(execFile);
 const CLI_PATH = new URL('../bin/swarm-cli.mjs', import.meta.url).pathname;
@@ -53,6 +54,36 @@ assert.equal(emptyFrame.status, 404);
     ),
     true
   );
+}
+
+// DSH Settings writes only validated same-origin tab toggles through configEditor.
+{
+  let handler;
+  let saved;
+  apply({
+    effect: (fn) => fn(),
+    webServer: { register: ({ handler: fn }) => { handler = fn; return () => {}; } },
+    configEditor: { edit: async (_entry, fn) => { saved = fn({ graph: true }); } },
+    fiber: { entry: { id: 'swarm-agy' } },
+  }, { overview: true, graph: true, raw: true });
+  async function request(method, path, origin, body = '') {
+    const req = Readable.from(body ? [body] : []);
+    req.method = method;
+    req.url = path;
+    req.headers = { host: '127.0.0.1:49248', origin, 'content-type': 'application/json' };
+    const res = { writeHead(code) { this.status = code; }, end(data) { this.body = data; } };
+    await handler(req, res);
+    return res;
+  }
+  const path = '/swarm-agy/api/settings';
+  const bad = await request('POST', path, 'https://evil.example', '{"key":"graph","value":false}');
+  assert.equal(bad.status, 403);
+  assert.equal(saved, undefined);
+  const ok = await request('POST', path, 'http://127.0.0.1:49248', '{"key":"graph","value":false}');
+  assert.equal(ok.status, 200);
+  assert.deepEqual(saved, { graph: false });
+  const read = await request('GET', path, 'http://127.0.0.1:49248');
+  assert.equal(JSON.parse(read.body).tabs.graph, true, 'current config stays until Loader reconciles');
 }
 
 // 4. getSwarmData & getMemberDetail reject unknown/removed __demo__ id
@@ -139,6 +170,14 @@ try {
   const snap1 = getSwarmData({ conversationId: swarmId });
   assert.equal(snap1.swarm, swarmId);
   assert.equal(snap1.messages.length, 2);
+  assert.equal(snap1.builtinOverview, true);
+  assert.equal(snap1.graphTab, true);
+  assert.equal(snap1.rawTab, true);
+  const noTabs = getSwarmData({ conversationId: swarmId, etag: snap1.etag }, { overview: false, graph: false, raw: false });
+  assert.equal(noTabs.unchanged, undefined, 'setting change must invalidate ETag');
+  assert.equal(noTabs.builtinOverview, undefined);
+  assert.equal(noTabs.graphTab, undefined);
+  assert.equal(noTabs.rawTab, undefined);
   assert.ok(snap1.etag);
 
   const snapCached = getSwarmData({ conversationId: swarmId, etag: snap1.etag });
