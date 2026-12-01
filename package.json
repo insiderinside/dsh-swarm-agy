@@ -1,6 +1,7 @@
 {
   "name": "dsh-swarm-agy",
   "version": "1.0.0",
+  "license": "MIT",
   "description": "DSH web plugin: Antigravity (agy) Swarm Board reverse-engineered into a right-sidebar tab.",
   "type": "module",
   "main": "./lib/index.js",
@@ -34,7 +35,9 @@
     "docs",
     "icon.svg",
     "cordis.patch.yml",
-    "README.md"
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
   ],
   "peerDependencies": {
     "cordis": "^4.0.0-rc.7"

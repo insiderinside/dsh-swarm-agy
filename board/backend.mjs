@@ -1458,45 +1458,6 @@ export function listAvailableSwarms(opts = {}) {
   return items;
 }
 
-function demoSnapshot() {
-  const now = Date.now();
-  const fmt = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
-  const messages = [
-    { seq: 1, agent: 'coordinator', text: 'Goal: reverse engineer `agy swarm` and ship `dsh-swarm-agy` right-sidebar plugin.\n@inspector map the binary assets & HTTP routes; @ui-builder wire the DSH right-sidebar tab.', time: fmt(now - 90000), ts: now - 90000 },
-    { seq: 2, agent: 'inspector', text: 'Found `swarm_board` embedded in `/Users/promac/.local/bin/agy` (`main.mjs`, `channels.mjs`, `app.js`, `hive.js`, `styles.css`). Routes: `/api/swarm` and `/api/frame`.', time: fmt(now - 60000), ts: now - 60000 },
-    { seq: 3, agent: 'ui-builder', text: '@coordinator Registered `dsh-swarm-agy` in `sidebarRightTabs` + `sidebar.right.pane.tab` with live theme sync.', time: fmt(now - 30000), ts: now - 30000 },
-    { seq: 4, agent: 'reviewer', text: '@all Verified all 5 tabs (Overview, Board, Members, Graph, Raw) render cleanly inside DSH right sidebar.', time: fmt(now - 8000), ts: now - 8000 },
-  ];
-  const members = [
-    { name: 'coordinator', role: 'coordinator', model: 'gemini-4-neon-high', status: 'working', wakeMode: 'mentions', activity: 'Coordinating swarm tasks', stepCount: 6, unread: 0, conversationId: 'demo-coord', updatedAt: now - 8000 },
-    { name: 'inspector', role: 'worker', model: 'claude-sonnet-5-5-high', status: 'waiting', wakeMode: 'mentions', activity: 'Idle on board', stepCount: 11, unread: 0, conversationId: 'demo-insp', updatedAt: now - 60000 },
-    { name: 'ui-builder', role: 'worker', model: 'gemini-4-carbon-high', status: 'working', wakeMode: 'all', activity: 'Wiring DSH sidebar slot', stepCount: 9, unread: 0, conversationId: 'demo-ui', updatedAt: now - 12000 },
-    { name: 'reviewer', role: 'monitor', model: 'gemini-4-hydrogen-medium', status: 'waiting', wakeMode: 'mentions', activity: 'Watching board', stepCount: 4, unread: 0, conversationId: 'demo-rev', updatedAt: now - 8000 },
-  ];
-  const view = {
-    status: 'active',
-    summary: 'Demo preview of `agy swarm` board running inside DSH right sidebar (`dsh-swarm-agy`).',
-    updated_at: fmt(now),
-    tasks: [
-      { title: 'Extract swarm_board assets from agy', status: 'done', owner: 'inspector', seq: 2 },
-      { title: 'Register DSH right-sidebar tab & HTTP routes', status: 'done', owner: 'ui-builder', seq: 3 },
-      { title: 'Verify Overview / Board / Members / Graph / Raw', status: 'in_progress', owner: 'reviewer', seq: 4 },
-    ],
-  };
-  return {
-    title: 'agy swarm · Demo Preview',
-    members,
-    messages,
-    totalMessages: messages.length,
-    headSeq: 4,
-    view: { json: view, html: null },
-    graphTab: true,
-    rawTab: true,
-    channels: null,
-    etag: `demo-${Math.floor(now / 5000)}`,
-  };
-}
-
 function computeLocalEtag(appData, swarm, member) {
   const dir = swarmDir(appData, swarm);
   const mStat = statOf(join(dir, 'members.json'));
@@ -1523,13 +1484,6 @@ function computeLocalEtag(appData, swarm, member) {
 
 export function getSwarmData(query = {}) {
   let conv = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
-  if (conv === '__demo__') {
-    const snap = demoSnapshot();
-    if (query.etag && query.etag === snap.etag) {
-      return { conversationId: '__demo__', swarm: '__demo__', member: 'coordinator', unchanged: true, etag: snap.etag };
-    }
-    return { conversationId: '__demo__', swarm: '__demo__', member: 'coordinator', ...snap };
-  }
   if (conv === 'auto' || !conv) {
     const list = listAvailableSwarms();
     if (list.length > 0) conv = list[0].id;
@@ -1560,20 +1514,6 @@ export function getMemberDetail(query = {}) {
   let conv = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
   const memberName = typeof query.member === 'string' ? query.member.trim() : '';
   if (!memberName) return { ok: false, error: 'missing member' };
-
-  if (conv === '__demo__') {
-    const snap = demoSnapshot();
-    const m = snap.members.find((x) => x.name === memberName) || null;
-    const msgs = snap.messages.filter((x) => x.agent === memberName);
-    const names = snap.members.map((x) => x.name);
-    if (!names.includes(memberName)) names.push(memberName);
-    const mentions = snap.messages.filter((x) => {
-      if (x.agent === memberName) return false;
-      const r = mentionsOf(x.text, names);
-      return r.mentions.includes(memberName) || r.all;
-    });
-    return { ok: true, swarm: '__demo__', member: m, messages: msgs, mentions, transcript: [] };
-  }
 
   if (conv === 'auto' || !conv) {
     const list = listAvailableSwarms();

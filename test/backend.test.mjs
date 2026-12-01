@@ -24,17 +24,6 @@ const CLI_PATH = new URL('../bin/swarm-cli.mjs', import.meta.url).pathname;
 const swarms = listAvailableSwarms();
 assert.ok(Array.isArray(swarms), 'listAvailableSwarms must return an array');
 
-const demo = getSwarmData({ conversationId: '__demo__' });
-assert.equal(demo.swarm, '__demo__');
-assert.equal(demo.title, 'agy swarm · Demo Preview');
-assert.ok(Array.isArray(demo.members) && demo.members.length === 4, 'demo has 4 members');
-assert.ok(Array.isArray(demo.messages) && demo.messages.length === 4, 'demo has 4 messages');
-assert.equal(demo.graphTab, true);
-assert.equal(demo.rawTab, true);
-
-const demoCached = getSwarmData({ conversationId: '__demo__', etag: demo.etag });
-assert.equal(demoCached.unchanged, true);
-
 const emptyFrame = getFrameData({});
 assert.equal(emptyFrame.status, 404);
 
@@ -66,19 +55,13 @@ assert.equal(emptyFrame.status, 404);
   );
 }
 
-// 4. getMemberDetail __demo__ edge cases (@coordinator vs @coordinator-2)
+// 4. getSwarmData & getMemberDetail reject unknown/removed __demo__ id
 {
-  const dCoord = getMemberDetail({ conversationId: '__demo__', member: 'coordinator' });
-  assert.equal(dCoord.ok, true);
-  assert.equal(dCoord.swarm, '__demo__');
-  // Demo has @coordinator (seq 3) and @all (seq 4)
-  assert.deepEqual(dCoord.mentions.map((m) => m.seq), [3, 4]);
+  const missing = getSwarmData({ conversationId: '__demo__' });
+  assert.equal(missing.swarm, null);
 
-  // coordinator-2 is not a demo member, but word-boundary / copy-prefix must not crash and must not match substring
-  const dCoord2 = getMemberDetail({ conversationId: '__demo__', member: 'coordinator-2' });
-  assert.equal(dCoord2.ok, true);
-  assert.equal(dCoord2.member, null);
-  assert.deepEqual(dCoord2.mentions.map((m) => m.seq), [3, 4]);
+  const missingDetail = getMemberDetail({ conversationId: '__demo__', member: 'coordinator' });
+  assert.equal(missingDetail.ok, false);
 }
 
 // 5. Isolated DSH_SWARM_ROOT tests: brainRoot, readView, allowedFilesOf, localConversation, early-ETag, non-UUID swarm, CLI

@@ -5,7 +5,7 @@ Plugin DSH hasil reverse-engineering `swarm_board` dari `/Users/promac/.local/bi
 ## Fitur
 - **Overview**: ringkasan rencana dan progres swarm (narator `view.json` / `view.html` atau builtin overview).
 - **Board**: feed pesan `board.jsonl` real-time dengan filter channel dan chip `@mention`.
-- **Members**: daftar anggota dari `members.json` beserta status (`Active`, `Waiting`, `Killed`), model, aktivitas transcript terakhir, dan jumlah unread.
+- **Members**: daftar anggota dari `members.json` beserta status (`Active`, `Waiting`, `Killed`), model, aktivitas transcript terakhir, jumlah unread, serta drawer detail (Responses, Mentions, Transcript) saat diklik.
 - **Graph**: visualisasi interaktif relasi `@mention` antar agen dengan timeline replay.
 - **Raw**: inspeksi mentah `members.json` dan `board.jsonl`.
-- **Swarm Picker & Demo Preview**: dropdown pemilih swarm dari `~/.gemini/*/brain/*/.system_generated/swarm/` serta tombol `Demo` untuk pratinjau tanpa swarm aktif.
+- **Swarm Picker**: dropdown pemilih swarm dari `~/.dsh/brain/swarm/<swarmId>/` dan `~/.gemini/*/brain/*/.system_generated/swarm/`.

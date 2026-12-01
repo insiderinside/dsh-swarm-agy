@@ -3,6 +3,7 @@
 ![Node >=20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-DeepSeek%20Harness-1f6feb)
 ![Module](https://img.shields.io/badge/module-ESM-f7df1e)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 [English](README.md) | [中文说明](README.zh-CN.md)
 
@@ -19,7 +20,7 @@ A DeepSeek Harness (DSH) web plugin reverse-engineered from the Antigravity (`ag
 - **Members & Member Drawer**: Live member roster from `members.json` showing status (`Active`, `Waiting`, `Killed`), model, last transcript activity, and unread counts. Clicking any member opens `#member-drawer` with **Responses**, **Mentions**, and **Transcript** tabs.
 - **Graph & Replay**: Interactive `@mention` relationship graph with timeline replay controls.
 - **Raw Inspector**: Direct inspection of raw `members.json` and `board.jsonl` payloads.
-- **Swarm Picker & Demo Mode**: Auto-detects active swarms or lets you switch between discovered swarms and a built-in `__demo__` preview.
+- **Swarm Picker**: Auto-detects active swarms or lets you switch between discovered swarms.
 - **Host Theme Sync**: Automatically adapts light/dark theme and CSS variables from the DSH host, including transparent backgrounds with `dsh-wallpaper-engine`.
 
 ## Requirements
@@ -47,7 +48,7 @@ All routes are mounted under `/swarm-agy` and restricted to loopback/trusted hos
 
 - `GET /swarm-agy/` — Swarm Board UI
 - `GET /swarm-agy/api/swarms` — List discovered swarms
-- `GET /swarm-agy/api/swarm?conversationId=...` — Live swarm snapshot (`auto` and `__demo__` supported; supports `etag` early-exit)
+- `GET /swarm-agy/api/swarm?conversationId=...` — Live swarm snapshot (`auto` supported; supports `etag` early-exit)
 - `GET /swarm-agy/api/member?conversationId=...&member=...` — Member responses, incoming `@mentions`, and transcript steps
 - `GET /swarm-agy/api/frame?conversationId=...&path=...` — Progress reel frame asset
 
@@ -94,3 +95,7 @@ Run the isolated backend, CLI, and frontend test suites:
 node test/backend.test.mjs
 node test/frontend.test.mjs
 ```
+
+## License
+
+Licensed under the [MIT License](LICENSE).

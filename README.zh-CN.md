@@ -3,6 +3,7 @@
 ![Node >=20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-DeepSeek%20Harness-1f6feb)
 ![Module](https://img.shields.io/badge/module-ESM-f7df1e)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 [English](README.md) | [中文说明](README.zh-CN.md)
 
@@ -19,7 +20,7 @@
 - **Members 与成员抽屉（Member Drawer）**：读取 `members.json` 显示成员状态（`Active`、`Waiting`、`Killed`）、模型、最近 Transcript 活动及未读计数。点击任意成员即可打开 `#member-drawer`，查看 **Responses**、**Mentions** 和 **Transcript** 三个标签页。
 - **Graph 与回放（Replay）**：交互式 `@mention` 关系图谱，支持时间线回放控制。
 - **Raw 检查器**：直接查看原始 `members.json` 和 `board.jsonl` 数据。
-- **Swarm 选择器与演示模式**：自动发现活跃集群，支持切换历史集群以及内置的 `__demo__` 演示预览。
+- **Swarm 选择器**：自动发现活跃集群，并支持在已发现的集群间切换。
 - **宿主主题同步**：自动同步 DSH 宿主的浅色/深色主题与 CSS 变量，兼容 `dsh-wallpaper-engine` 的透明背景模式。
 
 ## 环境要求
@@ -47,7 +48,7 @@
 
 - `GET /swarm-agy/` — Swarm Board 界面
 - `GET /swarm-agy/api/swarms` — 列出已发现的集群
-- `GET /swarm-agy/api/swarm?conversationId=...` — 获取实时集群快照（支持 `auto` 与 `__demo__`，支持基于 `etag` 的早期返回）
+- `GET /swarm-agy/api/swarm?conversationId=...` — 获取实时集群快照（支持 `auto` 与基于 `etag` 的早期返回）
 - `GET /swarm-agy/api/member?conversationId=...&member=...` — 获取指定成员的回复、被 `@mention` 记录及 Transcript 步骤
 - `GET /swarm-agy/api/frame?conversationId=...&path=...` — 获取进度回放帧图片资源
 
@@ -94,3 +95,7 @@ node bin/swarm-cli.mjs read <swarmId>
 node test/backend.test.mjs
 node test/frontend.test.mjs
 ```
+
+## 开源协议
+
+基于 [MIT License](LICENSE) 开源。
