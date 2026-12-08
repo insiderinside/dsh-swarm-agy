@@ -17,6 +17,15 @@ import { join } from 'node:path';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{2,}$/i;
 const VALID_CMDS = new Set(['init', 'add', 'post', 'kill', 'read', 'status', 'doctor']);
+const USAGE = {
+  init: 'Sintaks: swarm-agy init <swarmId> "Judul tugas"',
+  add: 'Sintaks: swarm-agy add <swarmId> <nama> [role] [model]',
+  post: 'Sintaks: swarm-agy post <swarmId> <agent> "teks progres"',
+  kill: 'Sintaks: swarm-agy kill <swarmId> <nama>',
+  read: 'Sintaks: swarm-agy read <swarmId>',
+  status: 'Sintaks: swarm-agy status <swarmId>',
+  doctor: 'Sintaks: swarm-agy doctor',
+};
 const WRITE_CMDS = new Set(['init', 'add', 'post', 'kill']);
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 15000;
@@ -34,6 +43,15 @@ if (!cmd || !VALID_CMDS.has(cmd)) {
 
 if (!ID_RE.test(swarmId)) {
   console.error(`Invalid swarmId: ${swarmId}`);
+  process.exit(1);
+}
+
+// Agents often guess `--flag` style. This CLI is positional only, so reject
+// flags loudly instead of silently creating junk titles/members mid-swarm.
+const flagAt = rest.findIndex((a, i) => a.startsWith('--') && !(cmd === 'post' && i > 0));
+if (flagAt !== -1) {
+  console.error(`Flag tidak didukung: ${rest[flagAt]}`);
+  console.error(USAGE[cmd]);
   process.exit(1);
 }
 
@@ -113,8 +131,11 @@ function nextSeq() {
   return maxSeq + 1;
 }
 
+// Local wall-clock, because the board renders `time` verbatim (UTC showed 7h off).
 function nowStr() {
-  return new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 if (cmd === 'init') {
