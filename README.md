@@ -21,6 +21,8 @@ A DeepSeek Harness (DSH) web plugin reverse-engineered from the Antigravity (`ag
 - **Graph & Replay**: Interactive `@mention` relationship graph with timeline replay controls (on by default; set `SWARM_GRAPH_TAB=false` to hide).
 - **Raw Inspector**: Direct inspection of raw `members.json` and `board.jsonl` payloads (on by default; set `SWARM_RAW_TAB=false` to hide).
 - **Swarm Picker**: Auto-detects active swarms or lets you switch between discovered swarms.
+- **Floating Launcher**: A round swarm button (bottom-right) opens the board in a overlay panel, so it stays reachable where the DSH right sidebar is hidden — notably DS Bot mode (`surface=bot`), where ds-bot hides the dock entirely. Works on desktop and mobile.
+- **Auto-open once per session**: On screens wider than 820px, the board opens by itself when a swarm still has active members and was updated in the last 30 minutes. Closing it keeps that swarm closed for the tab; a different newly active swarm can still appear. Mobile never auto-opens (it would cover the chat) — use the launcher.
 - **Host Theme Sync**: Automatically adapts light/dark theme and CSS variables from the DSH host, including transparent backgrounds with `dsh-wallpaper-engine`.
 
 The **Swarm Agy** page in DSH Settings exposes **Overview**, **Graph & Replay**, and **Raw Inspector** toggles. All three default to on; saving a toggle reloads the plugin. The corresponding environment variables remain defaults for standalone backend use; DSH Settings takes precedence in the installed plugin. The Overview's pixel-bee flight graph draws all live team members and actual directed `@mention` edges; it does not invent placeholder workers or links.
@@ -37,7 +39,7 @@ The **Swarm Agy** page in DSH Settings exposes **Overview**, **Graph & Replay**,
    git clone https://github.com/insiderinside/dsh-swarm-agy.git ~/dsh-plugins/dsh-swarm-agy
    ```
 2. Include `~/dsh-plugins/dsh-swarm-agy` in your DSH profile (e.g., `webplugins`) and enable the `include:swarm-agy` plugin entry via `plugin_manager` or your profile configuration.
-3. Refresh the DSH Web UI and open the **Swarm Agy** tab in the right sidebar.
+3. Refresh the DSH Web UI and open the **Swarm Agy** tab in the right sidebar, or click the **floating swarm button** at the bottom-right (required in DS Bot mode, where the right sidebar is hidden).
 
 ## Data Storage Locations
 
