@@ -6,6 +6,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -15,7 +16,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{2,}$/i;
-const VALID_CMDS = new Set(['init', 'add', 'post', 'kill', 'read']);
+const VALID_CMDS = new Set(['init', 'add', 'post', 'kill', 'read', 'status', 'doctor']);
 const WRITE_CMDS = new Set(['init', 'add', 'post', 'kill']);
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 15000;
@@ -190,4 +191,80 @@ if (cmd === 'init') {
 } else if (cmd === 'read') {
   const lines = existsSync(boardPath) ? readFileSync(boardPath, 'utf-8').trim().split('\n').filter(Boolean) : [];
   console.log(lines.join('\n'));
+} else if (cmd === 'status') {
+  const data = loadMembers();
+  const members = Object.entries(data.members || {}).map(([name, m]) => ({
+    name,
+    role: m?.role || 'worker',
+    killed: !!m?.killed,
+  }));
+  const lines = existsSync(boardPath) ? readFileSync(boardPath, 'utf-8').trim().split('\n').filter(Boolean) : [];
+  const entries = [];
+  for (const line of lines) {
+    try { entries.push(JSON.parse(line)); } catch { /* ignore */ }
+  }
+  const last = entries.slice(-5);
+  console.log(JSON.stringify({
+    ok: true,
+    swarmId,
+    dir,
+    exists: existsSync(dir),
+    title: data.title || `Swarm ${swarmId}`,
+    members: members.length,
+    activeMembers: members.filter(m => !m.killed).length,
+    entries: entries.length,
+    lastSeq: entries.length ? entries[entries.length - 1].seq : 0,
+    memberList: members,
+    lastEntries: last,
+    hint: entries.length === 0
+      ? 'Board kosong: pakai `swarm-agy post <swarmId> <agent> "<teks>"` untuk menulis progres.'
+      : 'Board terisi: buka tab Swarm Agy atau launcher mengambang untuk melihatnya.',
+  }, null, 2));
+} else if (cmd === 'doctor') {
+  const readable = existsSync(swarmRoot);
+  let writable = false;
+  try {
+    mkdirSync(swarmRoot, { recursive: true });
+    const probe = join(swarmRoot, `.probe-${process.pid}.${Date.now()}`);
+    writeFileSync(probe, 'ok');
+    unlinkSync(probe);
+    writable = true;
+  } catch { writable = false; }
+  let swarms = [];
+  try {
+    swarms = readdirSync(swarmRoot, { withFileTypes: true })
+      .filter(d => d.isDirectory() && !d.name.startsWith('.'))
+      .map(d => {
+        const dirPath = join(swarmRoot, d.name);
+        let title = '';
+        let members = 0;
+        let lastSeq = 0;
+        try {
+          const data = JSON.parse(readFileSync(join(dirPath, 'members.json'), 'utf-8'));
+          title = data?.title || '';
+          members = Object.keys(data?.members || {}).length;
+        } catch {}
+        try {
+          const board = readFileSync(join(dirPath, 'board.jsonl'), 'utf-8').trim();
+          if (board) {
+            const tail = board.split('\n').filter(Boolean).pop();
+            lastSeq = Number(JSON.parse(tail)?.seq) || 0;
+          }
+        } catch {}
+        return { id: d.name, title, members, lastSeq };
+      })
+      .sort((a, b) => a.id.localeCompare(b.id));
+  } catch {}
+  const ok = readable && writable;
+  console.log(JSON.stringify({
+    ok,
+    root: swarmRoot,
+    readable,
+    writable,
+    swarmCount: swarms.length,
+    swarms: swarms.slice(-20),
+    usage: 'swarm-agy init|add|post|read|status|kill <swarmId> ...',
+    fix: ok ? null : `Pastikan ${swarmRoot} bisa dibuat dan ditulis oleh user ini.`,
+  }, null, 1));
+  if (!ok) process.exit(1);
 }
