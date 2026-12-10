@@ -163,6 +163,30 @@ async function loadHive(fnNames) {
   assert.ok(!/[/\\]/.test(ctx.gifFilename('a/b/c')), 'no path separators');
 }
 
+// --- 3b. fitCanvasText: a long title must not run under the step label -----
+{
+  const src = fs.readFileSync(board('app.js'), 'utf8');
+  const at = src.indexOf('function fitCanvasText(');
+  assert.ok(at > 0, 'fitCanvasText must exist');
+  let depth = 0, i = src.indexOf('{', at), end = i;
+  for (; end < src.length; end++) {
+    if (src[end] === '{') depth++;
+    else if (src[end] === '}') { depth--; if (depth === 0) { end++; break; } }
+  }
+  const ctx = vm.createContext({});
+  vm.runInContext(src.slice(at, end), ctx);
+  // 10px per character, so a 100px budget fits exactly ten characters + ellipsis.
+  const fake = { measureText: (t) => ({ width: String(t).length * 10 }) };
+  assert.equal(ctx.fitCanvasText(fake, 'short', 100), 'short', 'fits as-is');
+  const cut = ctx.fitCanvasText(fake, 'a'.repeat(40), 100);
+  assert.ok(cut.endsWith('…'), 'truncated text ends with an ellipsis');
+  assert.ok(fake.measureText(cut).width <= 100, 'truncated text fits the budget');
+  assert.equal(ctx.fitCanvasText(fake, 'anything', 0), '', 'no budget means no text');
+  // Both call sites must use it, or the title/footer can still overflow.
+  assert.ok(src.includes('fitCanvasText(ctx, title,'), 'title is fitted');
+  assert.ok(src.includes('fitCanvasText(ctx, `${posts} post'), 'footer is fitted');
+}
+
 // --- 4. gif.js: the encoder produces a real GIF89a -------------------------
 {
   const src = fs.readFileSync(board('gif.js'), 'utf8');

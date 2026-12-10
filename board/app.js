@@ -1155,16 +1155,17 @@
     ctx.fillRect(0, 0, W, H);
 
     // header: title + step label
+    ctx.textBaseline = 'middle';
+    const title = String(opt.title || 'Swarm');
+    const label = opt.stepLabel || '';
+    ctx.font = `400 11.5px ${t.font}`;
+    const stepW = label ? ctx.measureText(label).width : 0;
     ctx.fillStyle = t.fg;
     ctx.font = `600 13px ${t.font}`;
-    ctx.textBaseline = 'middle';
-    const title = String(opt.title || 'Swarm').slice(0, 64);
-    ctx.fillText(title, 14, headerH / 2);
+    ctx.fillText(fitCanvasText(ctx, title, Math.max(40, W - 28 - stepW - 14)), 14, headerH / 2);
     ctx.font = `400 11.5px ${t.font}`;
     ctx.fillStyle = t.muted;
-    const label = opt.stepLabel || '';
-    const tw = ctx.measureText(label).width;
-    ctx.fillText(label, W - 14 - tw, headerH / 2);
+    if (label) ctx.fillText(label, W - 14 - stepW, headerH / 2);
 
     const gx = 0, gy = headerH + padY;
 
@@ -1236,9 +1237,26 @@
     ctx.font = `400 11.5px ${t.font}`;
     ctx.textBaseline = 'middle';
     const posts = g.all.length;
-    ctx.fillText(`${posts} post${posts === 1 ? '' : 's'} · ${g.nodes.length} nodes`, 14, 0);
+    ctx.fillText(fitCanvasText(ctx, `${posts} post${posts === 1 ? '' : 's'} · ${g.nodes.length} nodes`, W - 28), 14, 0);
     ctx.restore();
     ctx.restore();
+  }
+
+  // The canvas has no text-overflow, so a long swarm title would run under the
+  // step label. Binary-search the longest prefix that fits, with an ellipsis.
+  function fitCanvasText(ctx, text, maxW) {
+    const str = String(text || '');
+    if (maxW <= 0) return '';
+    if (ctx.measureText(str).width <= maxW) return str;
+    const ell = '\u2026';
+    const ellW = ctx.measureText(ell).width;
+    let lo = 0, hi = str.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (ctx.measureText(str.slice(0, mid)).width + ellW <= maxW) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo > 0 ? str.slice(0, lo) + ell : '';
   }
 
   function roundRectPath(ctx, x, y, w, h, r) {
