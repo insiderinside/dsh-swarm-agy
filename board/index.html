@@ -236,6 +236,27 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite" data-testid="swarm-toast"></div>
 
   <script src="./hive.js"></script>
+  <div id="gif-modal" class="gif-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gif-modal-title" data-testid="swarm-gif-modal">
+    <div class="gif-modal-card">
+      <div class="gif-modal-head">
+        <div class="gif-modal-titles">
+          <div id="gif-modal-title" class="gif-modal-title"></div>
+          <div id="gif-modal-meta" class="gif-modal-meta"></div>
+        </div>
+        <button id="gif-modal-close" type="button" class="icon-btn" aria-label="Close preview" title="Close" data-testid="swarm-gif-modal-close">
+          <svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="gif-modal-body">
+        <img id="gif-modal-img" class="gif-modal-img" alt="Exported swarm graph replay" data-testid="swarm-gif-modal-img">
+      </div>
+      <div class="gif-modal-foot">
+        <span class="gif-modal-hint">Right-click image to save, or open in a new tab.</span>
+        <span class="spacer"></span>
+        <a id="gif-modal-open" class="ghost-btn sm" target="_blank" rel="noopener" data-testid="swarm-gif-modal-open">Open in new tab</a>
+      </div>
+    </div>
+  </div>
   <script src="./gif.js"></script>
   <script src="./app.js"></script>
 </body>

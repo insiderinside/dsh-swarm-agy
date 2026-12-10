@@ -64,6 +64,8 @@ function makeElement(tag = 'div', id = '') {
     previousElementSibling: null,
     setAttribute: () => {},
     getAttribute: () => null,
+    removeAttribute: () => {},
+    hasAttribute: () => false,
     appendChild: (child) => {
       child.parentNode = el;
       el.children.push(child);

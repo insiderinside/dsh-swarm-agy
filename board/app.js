@@ -1255,6 +1255,59 @@
     ctx.closePath();
   }
 
+  // The board runs inside a sidebar frame, so a programmatic <a download> is
+  // blocked when the frame is sandboxed without allow-downloads. Walk the
+  // ancestor chain: any sandboxed or cross-origin frame means the browser will
+  // refuse the download, so the export has to offer the GIF instead.
+  function isDownloadSandboxed() {
+    if (window.self === window.top) return false;
+    let cur = window;
+    while (cur !== cur.parent) {
+      try {
+        const fe = cur.frameElement;
+        if (!fe) return true;
+        if (fe.hasAttribute('sandbox') && !fe.sandbox?.contains('allow-downloads')) return true;
+        cur = cur.parent;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  let activeGifModalUrl = null;
+
+  function closeGifModal() {
+    $('gif-modal')?.classList.add('hidden');
+    $('gif-modal-img')?.removeAttribute('src');
+    $('gif-modal-open')?.removeAttribute('href');
+    if (activeGifModalUrl) {
+      try { URL.revokeObjectURL(activeGifModalUrl); } catch {}
+      activeGifModalUrl = null;
+    }
+  }
+
+  // Shown when the download cannot be triggered: the GIF is displayed and
+  // linked, so the user can save it from the browser instead.
+  function showGifModal(blob, filename, title, metaText) {
+    closeGifModal();
+    const url = URL.createObjectURL(blob);
+    activeGifModalUrl = url;
+    const modal = $('gif-modal');
+    if (!modal) { URL.revokeObjectURL(url); activeGifModalUrl = null; return false; }
+    const titleEl = $('gif-modal-title');
+    if (titleEl) titleEl.textContent = filename;
+    const metaEl = $('gif-modal-meta');
+    if (metaEl) metaEl.textContent = metaText;
+    const img = $('gif-modal-img');
+    if (img) { img.src = url; img.alt = `${title} graph replay`; }
+    const open = $('gif-modal-open');
+    if (open) open.href = url;
+    modal.classList.remove('hidden');
+    $('gif-modal-close')?.focus();
+    return true;
+  }
+
   function gifFilename(title) {
     const slug = String(title || 'swarm').toLowerCase()
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
@@ -1325,12 +1378,20 @@
       }
       const bytes = enc.finish();
       const blob = new Blob([bytes], { type: 'image/gif' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = gifFilename(title);
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      toast(`Exported ${gifFilename(title)} (${stepKs.length + 1} frames, ${fmtBytes(bytes.length)})`);
+      const name = gifFilename(title);
+      const meta = `${stepKs.length + 1} frames · ${cw}×${ch} · ${fmtBytes(bytes.length)}`;
+      if (isDownloadSandboxed()) {
+        // No download attribute in a sandboxed frame: show it and let the user save it.
+        showGifModal(blob, name, title, meta) ||
+          toast(`Export ready: ${name} (${meta}). Open it in a tab to save.`);
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
+      toast(`Exported ${name} · ${meta}`);
     } catch (e) {
       console.warn(e);
       toast('GIF export failed.');
@@ -2496,6 +2557,11 @@
   });
   $('jump-latest').addEventListener('click', () => scrollToLatest('smooth'));
   $('graph-export-gif')?.addEventListener('click', () => exportGraphGif());
+  $('gif-modal-close')?.addEventListener('click', () => closeGifModal());
+  $('gif-modal-backdrop')?.addEventListener('click', () => closeGifModal());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('gif-modal')?.classList.contains('hidden')) closeGifModal();
+  });
   document.querySelectorAll('[data-gview]').forEach((b) => {
     b.addEventListener('click', () => {
       const v = b.dataset.gview;

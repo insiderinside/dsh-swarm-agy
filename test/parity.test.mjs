@@ -130,6 +130,22 @@ async function loadHive(fnNames) {
   }
 }
 
+// --- 2b. The board runs in a frame: a blocked download must offer the GIF ---
+{
+  const app = fs.readFileSync(board('app.js'), 'utf8');
+  const html = fs.readFileSync(board('index.html'), 'utf8');
+  for (const id of ['gif-modal', 'gif-modal-img', 'gif-modal-open', 'gif-modal-close', 'gif-modal-title', 'gif-modal-meta']) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must provide #${id}`);
+  }
+  assert.ok(app.includes('function isDownloadSandboxed('), 'sandbox probe');
+  assert.ok(app.includes('function showGifModal('), 'modal renderer');
+  assert.ok(app.includes('function closeGifModal('), 'modal teardown');
+  // The export has to branch on it, or a sandboxed frame silently loses the GIF.
+  assert.match(app, /isDownloadSandboxed\(\)\)\s*\{\s*\n\s*\/\//);
+  // The blob URL is revoked on close, so a second export cannot leak the first.
+  assert.match(app, /URL\.revokeObjectURL\(activeGifModalUrl\)/);
+}
+
 // --- 3. gifFilename: stable, filesystem-safe slugs --------------------------
 {
   const ctx = vm.createContext({ window: {}, document: {} });

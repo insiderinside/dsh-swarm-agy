@@ -1032,3 +1032,15 @@ code, pre, kbd, samp, .mono, .ts { font-variation-settings: normal; }
 .earlier-banner[data-state="loading"] { cursor: progress; opacity: .7; }
 .earlier-banner[data-state="error"] { border-color: rgba(255,120,120,.5); color: #ff9a9a; }
 .earlier-banner[data-state="end"] { cursor: default; opacity: .6; }
+
+/* GIF preview modal, shown when a sandboxed frame blocks the download. */
+.gif-modal {
+.gif-modal-card {
+.gif-modal-head, .gif-modal-foot {
+.gif-modal-head { border-bottom: 1px solid var(--sw-line); }
+.gif-modal-foot { border-top: 1px solid var(--sw-line); flex-wrap: wrap; }
+.gif-modal-titles { min-width: 0; flex: 1 1 auto; }
+.gif-modal-title {
+.gif-modal-meta, .gif-modal-hint { font-size: var(--text-xs); color: var(--sw-fg-muted); }
+.gif-modal-body {
+.gif-modal-img {
