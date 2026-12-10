@@ -591,6 +591,19 @@
     </section>`;
   }
 
+  // A stalled swarm is invisible on a board where nothing posts: @monitor's
+  // [stall] alert is the only sign, so surface it above the Overview content.
+  function stallBanner(sc){
+    if(!sc.stall || sc.finished || sc.starting) return '';
+    const s = sc.stall;
+    return `<section class="o2-stall" data-testid="swarm-stall-banner">
+      <div class="o2-stmain">
+        <div class="o2-sttop"><span class="o2-stdot" aria-hidden="true"></span><b>Swarm stalled — no agents working</b><button type="button" class="o2-sttag" data-ov-seq="${s.seq}" title="${esc(`Go to #${s.seq} on the Board`)}">@${esc(s.agent)} #${s.seq}</button></div>
+        <p class="o2-sttxt">${esc(s.text)}</p>
+      </div>
+    </section>`;
+  }
+
   function overviewView(sc){
     state.style = 'bees';
     const att = k => sc.finished ? [] : sc.attention.filter(a=>a.wait===k);
@@ -635,7 +648,7 @@
       return `<section class="o2-br ${k}"><h3 class="o2-h"><i></i>${ui(k)}<em>${list.length}</em></h3>
         ${list.length ? `<div class="o2-cards">${vis.map(card).join('')}</div>${more>0?`<button class="o2-more" data-o2="${k}">${ui('more').replace('{n}',more)}</button>`:''}` : `<p class="o2-none">${ui(none)}</p>`}</section>`; };
 
-    if(sc.starting) return `<div class="o2">${sourceChip(sc.source, true)}${onboardView(sc)}${team}</div>`;
+    if(sc.starting) return `<div class="o2">${sourceChip(sc.source, true)}${stallBanner(sc)}${onboardView(sc)}${team}</div>`;
     const flight = sc.links.length ? `<section class="o2-onb" aria-label="Swarm communication graph">${swarmFlight(sc)}</section>` : '';
     // One layout for every swarm: goal, running, done, timeline, threads, the
     // team. Without narrator or plan threads, the tasks sit in one group.
@@ -652,10 +665,301 @@
       const waits = new Map(); const bump = n => waits.set(n, (waits.get(n)||0)+1);
       waiting.forEach(()=>bump('coordinator'));
       run.forEach(({w})=>{ const x = w.state==='blocked' ? w.blocked_on : (sc.members[w.owners[0]]||{}).waiting_on; if(x && (w.state==='blocked' || stOf(w)==='blocked')) bump(x); });
-       return `<div class="o2">${sourceChip(sc.source, true)}${flight}${needs.length ? branch('needs', needs, 'none_needs', 3) : ''}${waiting.length ? branch('waiting', waiting, 'none_waiting', 3) : ''}${stuck.length ? branch('stuck', stuck, 'none_stuck', 3) : ''}${runningCard(sc, run, '', '', '') || branch('running', running, 'none_running', 3)}${progressCard(sc, tot, done, queued, null, needs.length, waitChips(waits, stuck.length))}${reelCard(sc)}${team}</div>`;
+       return `<div class="o2">${sourceChip(sc.source, true)}${stallBanner(sc)}${flight}${needs.length ? branch('needs', needs, 'none_needs', 3) : ''}${waiting.length ? branch('waiting', waiting, 'none_waiting', 3) : ''}${stuck.length ? branch('stuck', stuck, 'none_stuck', 3) : ''}${runningCard(sc, run, '', '', '') || branch('running', running, 'none_running', 3)}${progressCard(sc, tot, done, queued, null, needs.length, waitChips(waits, stuck.length))}${reelCard(sc)}${team}</div>`;
     }
     const v = threadsView(sc, TM || {goal: sc.goal, threads: []});
-    return `<div class="o2">${sourceChip(sc.source, true)}${flight}${v.goal}${v.running}${v.progress}${v.reel}<section class="o2-threads"><h3 class="o2-h">${ui('threads')}</h3>${v.threads}</section>${team}</div>`;
+    return `<div class="o2">${sourceChip(sc.source, true)}${stallBanner(sc)}${flight}${v.goal}${v.running}${v.progress}${v.reel}<section class="o2-threads"><h3 class="o2-h">${ui('threads')}</h3>${v.threads}</section>${team}</div>`;
+  }
+
+  /* ---------- hive map (Graph tab, "Hive" view) ----------
+     Threads as hexagonal cells around the coordinator, each worker drawn where
+     it works. The state of every bee is derived from the posts up to the replay
+     point, so stepping back through the board rewinds the map too. */
+  const HV = {root:null, key:'', zmax:1, zoom:1};
+  const HV_RING = [[0,-1],[1,-1],[1,0],[0,1],[-1,1],[-1,0]];
+  const HV_FEW = {1:[0], 2:[5,1], 3:[0,2,4], 4:[5,1,4,2], 5:[5,0,1,4,2]};
+  const HV_ASK = /\?|could you|can you|please|ping me|waiting on/i;
+  const HV_BUSY_MS = 45*60*1000, HV_ASK_MS = 6*3600*1000;
+
+  function hiveStates(sc, seq){
+    const out = {}, names = Object.keys(sc.members).filter(n=>!sc.members[n].system);
+    if (seq == null){
+      const owned = n => sc.workstreams.filter(w=>(w.owners||[]).includes(n));
+      names.forEach(n=>{ const x = sc.members[n]; let st='idle', who=null;
+        if (x.killed) st='retired';
+        else if (sc.finished) st = n==='coordinator' ? 'idle' : 'done';
+        else if (x.issue) st='issue';
+        else if (x.status==='working') st='working';
+        else if (x.status==='waiting_on'){ st='wait'; who=x.waiting_on; }
+        else if (n!=='coordinator' && owned(n).length && owned(n).every(w=>w.state==='done')) st='done';
+        out[n]={st, who}; });
+      if (!sc.finished && out.coordinator && out.coordinator.st!=='retired' && (sc.attention||[]).some(a=>a.wait==='you')) out.coordinator={st:'needs', who:null};
+      const lp = P[P.length-1];
+      return {st: out, done: null, beam: lp && Date.now()-Date.parse(lp.t) < 90*1000 ? lp : null};
+    }
+    let i=-1; while (i+1 < P.length && P[i+1].s <= seq) i++;
+    const fin={}, lastPost={}, lastIn={}, born={coordinator:true}, tms=k=>Date.parse(P[k].t);
+    P.forEach((p,k)=>{ fin[p.a]=k; });
+    const to = p => p.to.includes('*') ? [] : p.to;
+    for (let k=0;k<=i;k++){ const p=P[k]; born[p.a]=true; lastPost[p.a]=k; to(p).forEach(n=>{ born[n]=true; lastIn[n]=k; }); }
+    const now = i>=0 ? tms(i) : 0;
+    names.forEach(n=>{ const x=sc.members[n], lp=lastPost[n] ?? -1, li=lastIn[n] ?? -1; let st='idle', who=null;
+      if (!born[n]) st='unborn';
+      else if (x.killed && (fin[n]!=null ? (i>=fin[n] && (i>fin[n]+8 || now-tms(fin[n])>HV_BUSY_MS)) : i>li+8)) st='retired';
+      else if (li>lp && now-tms(li)<HV_BUSY_MS){ st='working'; who=P[li].a; }
+      else if (lp>=0 && HV_ASK.test(P[lp].x) && to(P[lp]).length && now-tms(lp)<HV_ASK_MS && (lastPost[to(P[lp])[0]] ?? -1) <= lp){ st='wait'; who=to(P[lp])[0]; }
+      else if (lp>=0 && fin[n]<=i && n!=='coordinator') st='done';
+      else if (lp>=0 && i-lp<3 && now-tms(lp)<4*60*1000) st='working';
+      out[n]={st, who: who===n?null:who}; });
+    return {st: out, done: n=>out[n] && (out[n].st==='retired' || (fin[n]!=null && fin[n]<=i)), beam: i>=0?P[i]:null};
+  }
+
+  // One cell per thread (plus Other for workers outside every thread), or one
+  // per state when the swarm has no threads.
+  function hiveCells(sc, hs){
+    const workers = Object.keys(sc.members).filter(n=>!sc.members[n].system && n!=='coordinator' && hs.st[n]);
+    const wsById = new Map((sc.workstreams||[]).map(w=>[w.id, w]));
+    const wsDone = w => hs.done ? (w.owners||[]).every(o=>o==='coordinator'||hs.done(o)) : w.state==='done';
+    const settled = n => ['done','retired'].includes(hs.st[n].st);
+    const cells = [], threads = sc.hiveThreads || [];
+    if (threads.length){
+      threads.forEach(t=>{ const ws=(t.workstreams||[]).map(id=>wsById.get(id)).filter(Boolean);
+        cells.push({id:t.id, title:t.title, goal:t.goal||'', ws, bees:[], total:ws.length, done:ws.filter(wsDone).length}); });
+      const homed = new Set();
+      // A bee lives in the first thread where it still has open work, else its first thread.
+      workers.forEach(n=>{ const mine=cells.filter(c=>c.ws.some(w=>(w.owners||[]).includes(n))); if(!mine.length) return;
+        (mine.find(c=>c.ws.some(w=>(w.owners||[]).includes(n) && !wsDone(w))) || mine[0]).bees.push(n); homed.add(n); });
+      const rest = workers.filter(n=>!homed.has(n));
+      if (rest.length) cells.push({id:'_other', title:'Other', bees:rest, total:rest.length, done:rest.filter(settled).length});
+    } else {
+      [['Working', n=>hs.st[n].st==='working'], ['Waiting', n=>['wait','issue'].includes(hs.st[n].st)],
+       ['Resting', n=>hs.st[n].st==='idle'], ['Done', settled]].forEach(([title, pick])=>{
+        const bees = workers.filter(pick); if (bees.length) cells.push({id:'_'+title, title, bees, total:bees.length, done: title==='Done'?bees.length:0, count:bees.length}); });
+    }
+    return cells.slice(0, 400);
+  }
+
+  // Ring-by-ring spiral of hexagon slots around the middle (axial q, r).
+  function hiveSlots(n){
+    if (n<1) return [];
+    if (n<6) return HV_FEW[n].map(k=>HV_RING[k]);
+    const out=[], D=[[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1]];
+    for (let k=1; out.length<n; k++){ let q=0, r=-k; D.forEach(([dq,dr])=>{ for(let j=0;j<k;j++){ out.push([q,r]); q+=dq; r+=dr; } }); }
+    return out.slice(0,n);
+  }
+
+  function hiveDraw(){
+    const root = HV.root, sc = S.live;
+    if (!root || !sc || !root.isConnected) return;
+    const stage=root.querySelector('.hv-stage'), svg=root.querySelector('.hv-svg'), layer=root.querySelector('.hv-bees'),
+          sum=root.querySelector('.hv-sum'), view=root.querySelector('.hv-view'), hvEl=root.querySelector('.hv');
+    const W = Math.floor(hvEl.clientWidth); if (W < 40) return;
+    const seq = HV.seq;
+    const key = `${S.etag}|${seq}|${W}|${HV.zoom}|${HV.sel}`;
+    if (key === HV.key) return;
+    HV.key = key;
+    const hs = hiveStates(sc, seq), cells = hiveCells(sc, hs), K = Math.sqrt(3)/2;
+    const slots = hiveSlots(cells.length);
+    const selC = cells.find(c=>c.id===HV.sel) || null; if (!selC) HV.sel = null;
+    const ux=q=>1.5*q, uy=(q,r)=>2*K*(r+q/2);
+    const xs=[0,...slots.map(([q])=>ux(q))], ys=[0,...slots.map(([q,r])=>uy(q,r))];
+    const spanX=Math.max(...xs)-Math.min(...xs)+2, spanY=Math.max(...ys)-Math.min(...ys)+2*K;
+    const fit=(W-8)/spanX, gap=fit<44?3:7;
+    // Zoom scales the hexagons; past the pane's width the map scrolls, and
+    // bigger cells bring back their names, counts and bees.
+    const Rfit=Math.max(12, Math.min(108, fit-gap/2)), zmax=108/Rfit;
+    HV.zmax=zmax; HV.zoom=Math.max(1, Math.min(zmax, HV.zoom));
+    HV.key=`${S.etag}|${seq}|${W}|${HV.zoom}|${HV.sel}`;
+    const R=Math.min(108, Rfit*HV.zoom), G=R+gap/2;
+    const mode = R>=76?'full':R>=40?'mid':'tiny';
+    const CW=Math.max(W, Math.ceil(spanX*G+8));
+    const ox=CW/2-(Math.max(...xs)+Math.min(...xs))/2*G, oy=4+K*R-Math.min(...ys)*G, H=Math.ceil(spanY*G+8);
+    const hex=(x,y,r,a0)=>{ let d=''; for(let k=0;k<6;k++){ const a=(a0+60*k)*Math.PI/180; d+=(k?'L':'M')+(x+r*Math.cos(a)).toFixed(1)+' '+(y+r*Math.sin(a)).toFixed(1); } return d+'Z'; };
+    const wrap=(t,max)=>{ const out=[]; let cur=''; String(t).split(' ').forEach(w=>{ if(cur && (cur+' '+w).length>max){ out.push(cur); cur=w; } else cur=(cur+' '+w).trim(); }); if(cur) out.push(cur); if(out.length>2){ out.length=2; out[1]=out[1].replace(/.$/,'…'); } return out; };
+    const clipTxt=(t,max)=>{ const x=String(t); return x.length>max ? x.slice(0,Math.max(1,max-1)).trimEnd()+'…' : x; };
+    const names = R>=92, pos={}, tucked=new Set();
+    const agg=c=>{ const s=c.bees.map(n=>hs.st[n].st); return s.includes('issue')?'bad':s.includes('wait')?'warn':s.includes('working')?'busy':''; };
+    let cellSvg='', textSvg='', selSvg='';
+    const cell=(x,y,f,cls,tip,k)=>{ cellSvg+=`<path class="hv-cell${f>=1&&!/busy|warn|bad/.test(cls)?' full':''}${cls?' '+cls:''}" data-c="${k}" d="${hex(x,y,R,0)}"><title>${esc(tip)}</title></path>` + ((f>0&&f<1)||(f>=1&&mode!=='tiny') ? `<path class="hv-prog" pathLength="1" stroke-dasharray="${Math.min(1,f).toFixed(3)} 1" d="${hex(x,y,R-2,-120)}"/>` : ''); };
+    const allDone = hs.done ? cells.reduce((a,c)=>a+c.done,0) : sc.done, allTot = hs.done ? cells.reduce((a,c)=>a+c.total,0) : sc.total;
+    const you = hs.st.coordinator && hs.st.coordinator.st==='needs';
+    cell(ox, oy, allTot?allDone/allTot:0, mode==='tiny'?'hub':'', `Coordinator · ${allDone} of ${allTot} done${you?' · '+ui('needs'):''}`, -1);
+    if (mode==='full'){
+      pos.coordinator={x:ox, y:oy-R*.12, size:'q'};
+      textSvg+=`<text class="hv-t" x="${ox}" y="${(oy+R*.44).toFixed(1)}">Coordinator</text><text class="hv-n${you?' warn':''}" x="${ox}" y="${(oy+R*.44+15).toFixed(1)}">${you?ui('needs'):`${allDone} of ${allTot} done`}</text>`;
+    } else if (mode==='mid'){
+      pos.coordinator={x:ox, y:oy-6, size:'m'};
+      textSvg+=`<text class="hv-n sm${you?' warn':''}" x="${ox}" y="${(oy+R*.62).toFixed(1)}">${you?ui('needs'):`${allDone}/${allTot}`}</text>`;
+    } else pos.coordinator={x:ox, y:oy, size:R>=26?'m':'xs'};
+    cells.forEach((c,k)=>{ const [q,r]=slots[k], x=ox+ux(q)*G, y=oy+uy(q,r)*G;
+      const tip=`${c.title} · ${c.count ?? (c.total?`${c.done}/${c.total} done`:'no tasks')}${c.bees.length?' · '+c.bees.slice(0,6).map(n=>'@'+n).join(', ')+(c.bees.length>6?` +${c.bees.length-6}`:''):''}`;
+      cell(x,y,c.total?c.done/c.total:c.done,(mode==='tiny'?agg(c):'')+(c===selC?' sel':''), tip, k);
+      if (c===selC) selSvg=`<path class="hv-selring" d="${hex(x,y,R+1.5,0)}"/>`;
+      if (mode==='tiny'){
+        // One bee at most: whoever is stuck, waiting or working.
+        const pick = R>=18 && (c.bees.find(n=>hs.st[n].st==='issue') || c.bees.find(n=>hs.st[n].st==='wait') || c.bees.find(n=>hs.st[n].st==='working'));
+        c.bees.forEach(n=>{ if(n===pick) pos[n]={x,y,size:'xs'}; else { pos[n]={x,y,cell:true}; tucked.add(n); } });
+        return;
+      }
+      // Bees nobody has mentioned yet at this point of the replay take no place.
+      // Stuck, waiting and working bees come first, so "+N" never hides one.
+      const rank=n=>({issue:0,wait:1,working:2})[hs.st[n].st] ?? 3;
+      const born=c.bees.filter(n=>hs.st[n].st!=='unborn').sort((a,b)=>rank(a)-rank(b));
+      c.bees.forEach(n=>{ if(!born.includes(n)) pos[n]={x,y,size:'xs'}; });
+      if (mode==='mid'){
+        const ty=y-K*R+15;
+        textSvg+=`<text class="hv-t sm" x="${x.toFixed(1)}" y="${ty.toFixed(1)}">${esc(clipTxt(c.title, Math.floor((R+8)/6.2)))}</text><text class="hv-n sm" x="${x.toFixed(1)}" y="${(ty+12).toFixed(1)}">${c.count ?? `${c.done}/${c.total}`}</text>`;
+        const show = born.length>3 ? born.slice(0,2) : born, by=y+R*.34;
+        show.forEach((n,j)=>{ pos[n]={x:x+(j-(show.length-1+(show.length<born.length?1:0))/2)*24, y:by, size:'xs'}; });
+        if (show.length<born.length){ textSvg+=`<text class="hv-n sm" x="${(x+24).toFixed(1)}" y="${(by+4).toFixed(1)}">+${born.length-show.length}</text>`;
+          born.slice(show.length).forEach(n=>{ pos[n]={x:x+24,y:by,size:'xs'}; tucked.add(n); }); }
+        return;
+      }
+      const lines=wrap(c.title, R>=92?15:12), ty=y-K*R+(lines.length>1?20:26);
+      lines.forEach((l,j)=>{ textSvg+=`<text class="hv-t" x="${x.toFixed(1)}" y="${(ty+j*14).toFixed(1)}">${esc(l)}</text>`; });
+      textSvg+=`<text class="hv-n" x="${x.toFixed(1)}" y="${(ty+lines.length*14).toFixed(1)}">${c.count ?? `${c.done}/${c.total}`}</text>`;
+      const per=Math.max(2,Math.min(3,Math.floor(1.6*R/50))), cap=per*2, show=born.length>cap?born.slice(0,cap-1):born;
+      const sw=Math.min(58,1.66*R/per), rows=show.length>per?[show.slice(0,per),show.slice(per)]:[show], rg=names?54:40;
+      const top=ty+lines.length*14+8, bot=y+K*R-(names?16:6), y0=(top+bot)/2-(rows.length-1)*rg/2-(names?6:0);
+      rows.forEach((rw,ri)=>rw.forEach((n,j)=>{ pos[n]={x:x+(j-(rw.length-1)/2)*sw, y:y0+ri*rg, size:'m'}; }));
+      if (show.length<born.length){ const lr=rows[rows.length-1], px=x+((lr.length+1)/2)*sw-sw/2+4, py=y0+(rows.length-1)*rg;
+        textSvg+=`<text class="hv-n" x="${px.toFixed(1)}" y="${(py+4).toFixed(1)}">+${born.length-show.length}</text>`;
+        born.slice(show.length).forEach(n=>{ pos[n]={x:px,y:py,size:'xs'}; tucked.add(n); }); } });
+    const beam=hs.beam, fresh=!!beam && HV.beam!==beam.s, still=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const head=(fx,fy,x,y)=>{ const l=Math.hypot(x-fx,y-fy)||1, tx=(x-fx)/l, ty=(y-fy)/l, bx=x-tx*10, by=y-ty*10;
+      return `<path class="hv-ah" d="M${x.toFixed(1)} ${y.toFixed(1)}L${(bx-ty*3.8).toFixed(1)} ${(by+tx*3.8).toFixed(1)}L${(bx+ty*3.8).toFixed(1)} ${(by-tx*3.8).toFixed(1)}Z"/>`; };
+    const PAD={q:36,m:24,xs:13}, padOf=p=>p.cell?R*.5:PAD[p.size];
+    const drawn=new Set();
+    const link=(a,b,cls)=>{ const dx=b.x-a.x, dy=b.y-a.y, len=Math.hypot(dx,dy)||1, pa=padOf(a), pb=padOf(b);
+      if (len<pa+pb+6) return '';
+      const id=`${cls}|${a.x.toFixed(0)},${a.y.toFixed(0)}|${b.x.toFixed(0)},${b.y.toFixed(0)}`; if(drawn.has(id)) return ''; drawn.add(id);
+      const vx=dx/len, vy=dy/len, x1=a.x+vx*pa, y1=a.y+vy*pa, x2=b.x-vx*pb, y2=b.y-vy*pb, bend=Math.min(26,(len-pa-pb)*.2);
+      const mx=(x1+x2)/2-vy*bend, my=(y1+y2)/2+vx*bend, short=len-pa-pb<30;
+      const cut = cls==='wait'&&!short?9:0, hl=Math.hypot(x2-mx,y2-my)||1, ex=x2-(x2-mx)/hl*cut, ey=y2-(y2-my)/hl*cut;
+      const d=`M${x1.toFixed(1)} ${y1.toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+      const dot = cls!=='beam' ? '' : (fresh&&!still)
+          ? `<circle class="hv-bd" r="2.5"><animateMotion class="hv-fly" dur="0.7s" begin="indefinite" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".3 0 .2 1" path="${d}"/></circle>`
+          : `<circle class="hv-bd" r="2.5" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}"/>`;
+      return (cls==='wait'&&short?'':`<path class="hv-ln ${cls}" d="${d}"/>`) + dot + (cls==='wait'?(short?head(a.x,a.y,x2,y2):head(mx,my,x2,y2)):''); };
+    const seen = n => pos[n] && hs.st[n] && hs.st[n].st!=='unborn';
+    let lines='';
+    Object.entries(hs.st).forEach(([n,s])=>{ if(s.st==='wait' && s.who && seen(n) && seen(s.who) && (selC?(selC.bees.includes(n)||selC.bees.includes(s.who)):cells.length<=18)) lines+=link(pos[n],pos[s.who],'wait'); });
+    if (beam && seen(beam.a)) beam.to.forEach(t=>{ if(seen(t)) lines+=link(pos[beam.a],pos[t],'beam'); });
+    const tally=k=>cells.filter(c=>agg(c)===k).length, doneT=cells.filter(c=>!agg(c)&&c.total&&c.done>=c.total).length;
+    const many=cells.length>18;
+    sum.hidden=!many;
+    if (many) sum.innerHTML=`<span><b>${cells.length}</b> thread${cells.length===1?'':'s'}</span>`+
+        [['busy','working'],['warn','waiting'],['bad','stuck']].map(([k,l])=>tally(k)?`<span class="${k}"><i></i>${tally(k)} ${l}</span>`:'').join('')+(doneT?`<span class="ok"><i></i>${doneT} done</span>`:'');
+    hvEl.dataset.size = mode;
+    stage.style.height=H+'px'; stage.style.width=CW+'px';
+    svg.setAttribute('viewBox', `0 0 ${CW} ${H}`);
+    const zoomed = HV.zoom>1.001, f=HV.focus; HV.focus=null;
+    view.classList.toggle('zoomed', zoomed);
+    view.style.height = zoomed ? Math.max(320, Math.min(Math.ceil(spanY*(Rfit+gap/2)+8), window.innerHeight-160))+'px' : '';
+    if (zoomed && f){ view.scrollLeft=ox+f.u*G-(f.ax ?? view.clientWidth/2); view.scrollTop=oy+f.v*G-(f.ay ?? view.clientHeight/2); }
+    HV.geo={ox, oy, G, units:[[0,0],...slots.map(([q,r])=>[ux(q),uy(q,r)])]};
+    const zg=root.querySelector('.hv-zoom'), zb=zg?zg.querySelectorAll('button'):[];
+    if (zg){ zg.hidden = zmax<1.15; if(zb.length===3){ zb[0].disabled=zb[2].disabled=!zoomed; zb[1].disabled=HV.zoom>zmax-.001; } }
+    hvEl.classList.toggle('can-zoom', zmax>=1.15 && mode!=='full');
+    if (HV.lastZoom !== HV.zoom){ const j=HV.jump=(HV.jump||0)+1; layer.classList.add('jump');
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{ if(j===HV.jump) layer.classList.remove('jump'); })); HV.lastZoom=HV.zoom; }
+    svg.classList.toggle('fresh', fresh);
+    HV.beam = beam ? beam.s : null;
+    svg.innerHTML = cellSvg+selSvg+lines+textSvg;
+    // Animations added through innerHTML start on the document clock (long past), so start them here.
+    svg.querySelectorAll('.hv-fly').forEach(a=>{ const c=a.parentNode; c.style.opacity=0; a.beginElement && a.beginElement(); requestAnimationFrame(()=>{ c.style.opacity=''; }); });
+    layer.classList.toggle('names', names);
+    // Bees keep their element from one draw to the next, so they fly to a new cell.
+    const label=s=>({working:s.who?`Working for @${s.who}`:'Working', wait:`Waiting on @${s.who}`, needs:ui('needs'), issue:'Stuck', done:'Done', idle:'Resting', retired:'Retired', unborn:'Not started'}[s.st]);
+    const have=new Map([...layer.children].map(b=>[b.dataset.n, b]));
+    Object.keys(pos).forEach(n=>{ const x=sc.members[n], s=hs.st[n]; if(!x||!s||tucked.has(n)) return;
+      let b=have.get(n);
+      if(!b){ b=document.createElement('button'); b.type='button'; b.className='hv-bee'; b.dataset.n=n;
+        b.innerHTML=`${spriteTag(n,'landed')}<i class="hv-dot"></i><span class="hv-nm">${esc(n)}</span>`; layer.appendChild(b); }
+      have.delete(n);
+      const queen=n==='coordinator', art = s.st==='working'?'working':s.st==='wait'?'waiting_on':'landed', size=pos[n].size;
+      if (b.dataset.art!==art){ b.dataset.art=art; b.querySelectorAll('.beebox, .beewrap').forEach(e=>{ e.dataset.state=art; }); paintSprites(b); }
+      b.className=`hv-bee ${s.st} sz-${size}${queen?' q':''}`;
+      b.tabIndex = s.st==='unborn'?-1:0; b.setAttribute('aria-hidden', String(s.st==='unborn'));
+      const [w,h]={q:[66,54],m:[44,36],xs:[22,18]}[size];
+      b.style.transform=`translate(${Math.round(pos[n].x-w/2)}px,${Math.round(pos[n].y-h/2)}px)`;
+      const what=label(s), tip=`@${n}${x.title&&!queen?' · '+x.title:''}${what?' · '+what:''}`;
+      b.title=tip; b.setAttribute('aria-label', tip); });
+    have.forEach(b=>b.remove());
+    const card=root.querySelector('.hv-card');
+    card.hidden=!selC;
+    const cardHtml = !selC ? '' : `<div class="hv-ch"><div class="hv-cht"><b>${esc(selC.title)}</b>${selC.goal?`<span>${esc(selC.goal)}</span>`:''}</div>`+
+        `<span class="hv-cc">${selC.count==null&&selC.total?`${selC.done} of ${selC.total} done`:`${selC.bees.length} bee${selC.bees.length===1?'':'s'}`}</span>`+
+        `<button type="button" class="icon-btn" data-hvx title="Close" aria-label="Close">\u2715</button></div>`+
+        (selC.bees.length ? `<ul class="hv-rows">${selC.bees.map(n=>{ const x=sc.members[n], st=hs.st[n];
+          return `<li><button type="button" class="hv-row" data-n="${esc(n)}" title="Open @${esc(n)}"><img src="${beeImg(n)}" alt="" width="44" height="36"><span class="hv-rb"><span class="hv-rh"><b>@${esc(n)}</b>${x.title?`<i>${esc(x.title)}</i>`:''}</span>${x.now&&st.st!=='unborn'?`<span class="hv-rl">${esc(x.now)}</span>`:''}</span><span class="hv-rs ${st.st}">${esc(label(st))}</span></button></li>`; }).join('')}</ul>`
+        : `<p class="hv-re">No one is on this thread yet.</p>`);
+    // Written only when it changes, so a poll keeps the card's buttons and focus.
+    if (HV.cardHtml !== cardHtml){ HV.cardHtml=cardHtml; card.innerHTML=cardHtml; }
+  }
+
+  // Zoom to `z`, keeping the map point under (ax, ay) of the scroll box in
+  // place (default: its centre), or centring cell `k` when given.
+  function hiveZoom(z, ax, ay, k){
+    const view=HV.root&&HV.root.querySelector('.hv-view'), g=HV.geo; if(!view||!g) return;
+    z=Math.max(1, Math.min(HV.zmax||1, z));
+    const unit=k!=null&&g.units[k+1], cx=ax ?? view.clientWidth/2, cy=ay ?? view.clientHeight/2;
+    HV.focus = unit ? {u:unit[0], v:unit[1]}
+        : {u:(view.scrollLeft+cx-g.ox)/g.G, v:(view.scrollTop+cy-g.oy)/g.G, ax, ay};
+    if (z===HV.zoom){ HV.focus=null; return; }
+    HV.zoom=z;
+    try { hiveDraw(); } catch(e){ console.warn('SwarmHive', e); }
+  }
+
+  // Mount (or update) the hive map inside `el` for a snapshot, at replay point opts.seq.
+  function hiveMap(snap, el, opts){
+    if(!snap||!el) return;
+    if (HV.host!==el || !HV.root || !HV.root.isConnected || HV.swarm!==snap.id){
+      el.innerHTML = `<div class="pane embedded"><div class="o2 hv"><div class="hv-bar"><div class="hv-sum" hidden></div><div class="btn-group hv-zoom" role="group" aria-label="Zoom" hidden><button type="button" class="icon-btn" data-hvz="out" title="Zoom out" aria-label="Zoom out">\u2212</button><button type="button" class="icon-btn" data-hvz="in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" class="icon-btn" data-hvz="fit" title="Fit the whole swarm" aria-label="Fit the whole swarm">\u2922</button></div></div><div class="hv-view"><div class="hv-stage"><svg class="hv-svg" role="img" aria-label="Where each worker is, by thread"></svg><div class="hv-bees"></div></div></div>
+        <div class="hv-key" aria-hidden="true"><span><i class="hv-kd"></i>Tasks done</span><span><i class="hv-km"></i>Message just sent</span><span><i class="hv-kw"></i>Waiting on</span><span class="hv-tk"><i class="hv-sw busy"></i>Working</span><span class="hv-tk"><i class="hv-sw warn"></i>Waiting</span><span class="hv-tk"><i class="hv-sw ok"></i>Done</span></div><section class="hv-card" aria-live="polite" hidden></section></div></div>`;
+      Object.assign(HV, {host:el, root:el.firstElementChild, key:'', swarm:snap.id, beam:null, zoom:1, zmax:1, focus:null, geo:null, lastZoom:1, dragged:false, sel:null, cellIds:[], cardHtml:null});
+      const redraw = () => { try { hiveDraw(); } catch(e){ console.warn('SwarmHive', e); } };
+      if (!HV.keyed){ HV.keyed=true; document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !e.defaultPrevented && HV.sel && HV.root && HV.root.offsetParent){ HV.sel=null; redraw(); } }); }
+      const hooks = () => (window.SwarmHive && window.SwarmHive.hooks) || {};
+      const view = HV.root.querySelector('.hv-view');
+      HV.root.addEventListener('click', e=>{
+        if (HV.dragged){ HV.dragged=false; return; }
+        const zb=e.target.closest('[data-hvz]');
+        if (zb){ hiveZoom(zb.dataset.hvz==='fit'?1:HV.zoom*(zb.dataset.hvz==='in'?1.6:1/1.6)); return; }
+        if (e.target.closest('[data-hvx]')){ HV.sel=null; redraw(); return; }
+        const row=e.target.closest('.hv-row');
+        if (row){ if(hooks().member) hooks().member(row.dataset.n); return; }
+        const b=e.target.closest('.hv-bee'), hv=HV.root.querySelector('.hv'), small=hv.classList.contains('can-zoom');
+        // A cell too small to read: a click on it (or on the one bee it shows)
+        // zooms in until its name and bees show; once names show, a bee opens its chat.
+        const c=e.target.closest('.hv-cell') || (b&&small&&hv.dataset.size==='tiny'&&document.elementsFromPoint(e.clientX,e.clientY).find(x=>x.classList&&x.classList.contains('hv-cell')));
+        if (b && !c){ if(hooks().member) hooks().member(b.dataset.n); return; }
+        if (c && hv.dataset.size==='tiny'){ if(small) hiveZoom(Math.max(HV.zoom*1.6, 96/(108/HV.zmax)), null, null, Number(c.dataset.c)); return; }
+        const id=c?HV.cellIds[Number(c.dataset.c)]:null;
+        if (id!=null || (HV.sel && e.target.closest('.hv-view'))){ HV.sel = id!=null && id!==HV.sel ? id : null; redraw(); }
+      });
+      // Pinch or Ctrl+scroll zooms around the pointer; plain scrolling moves the map.
+      view.addEventListener('wheel', e=>{ if(!e.ctrlKey && !e.metaKey) return; e.preventDefault();
+        const b=view.getBoundingClientRect(); hiveZoom(HV.zoom*Math.exp(-e.deltaY*.01), e.clientX-b.left, e.clientY-b.top); }, {passive:false});
+      // Drag to pan while zoomed in.
+      view.addEventListener('pointerdown', e=>{ if(e.button!==0 || !view.classList.contains('zoomed')) return;
+        const x0=e.clientX, y0=e.clientY, sl=view.scrollLeft, st=view.scrollTop; let moved=false;
+        const move=ev=>{ const dx=ev.clientX-x0, dy=ev.clientY-y0; if(!moved && Math.hypot(dx,dy)<5) return; moved=true; view.classList.add('panning'); view.scrollLeft=sl-dx; view.scrollTop=st-dy; };
+        const up=()=>{ window.removeEventListener('pointermove',move); window.removeEventListener('pointerup',up); window.removeEventListener('pointercancel',up); view.classList.remove('panning');
+          if(moved){ HV.dragged=true; setTimeout(()=>{ HV.dragged=false; },0); } };
+        window.addEventListener('pointermove',move); window.addEventListener('pointerup',up); window.addEventListener('pointercancel',up); });
+      if (HV.ro) HV.ro.disconnect();
+      HV.ro = new ResizeObserver(()=>redraw());
+      HV.ro.observe(HV.root);
+    }
+    HV.seq = opts && opts.seq != null ? Number(opts.seq) : null;
+    try {
+      const et = snap.etag || `${snap.head}|${(snap.messages||[]).length}`;
+      if (S.etag !== et){ S.live = toModel(snap); S.etag = et; }
+      // cellIds is only known after a draw; keep it current from the cells the draw computed.
+      HV.cellIds = (hiveCells(S.live, hiveStates(S.live, HV.seq)) || []).map(c=>c.id);
+      hiveDraw();
+    } catch(e){ console.warn('SwarmHive', e); }
   }
 
   /* ---------- render ---------- */
@@ -815,6 +1119,7 @@
     const L = leadM ? leadM.name : 'coordinator';
     const key = n => n===L ? 'coordinator' : n;
     window.SwarmHive = window.SwarmHive || {}; window.SwarmHive.leadName = L;
+    window.SwarmHive.map = hiveMap;
     const msgs = snap.messages.filter(m=>!isRole(m.agent) && !(m.control && typeof m.control==='object'));
     P = msgs.map(m=>({ s:m.seq, a:key(m.agent), t:new Date(m.ts || Date.now()).toISOString(),
       to:(m.all?['*']:(m.mentions||[]).filter(n=>n!==m.agent && !isRole(n)).map(key)),
@@ -931,6 +1236,29 @@
     if(coordReplied) attention.unshift({id:'sys-coordinator-reply', kind:'decision', severity:'high', title:'The coordinator is waiting for your reply', why:'Answer it in the coordinator chat.', from:'coordinator', seq:head, url:null, wait:'you'});
     const youItems = finished ? [] : attention.filter(a=>a.wait==='you');
     if(youItems.length && members.coordinator){ members.coordinator.status='needs_you'; members.coordinator.ask=youItems[0]; }
+    // @monitor publishes a "[stall]" alert when it sees the swarm idle. Show the
+    // latest one only while the swarm is open, stalled, not waiting on the user,
+    // and no live teammate has posted after it.
+    const hasLiveWorkers = team.some(m=>m.role!=='coordinator' && !m.killed);
+    // msgs drops role workers (monitor is one), so scan the full snapshot here.
+    const lastMonPost = (()=>{ const all = Array.isArray(snap.messages) ? snap.messages : msgs;
+      for(let i=all.length-1;i>=0;i--){ const m=all[i];
+        if(/^(?:monitor)(?:-\d+)?$/i.test(String(m.agent||'')) && /\[stall\]/i.test(String(m.text||''))) return m; } return null; })();
+    const anyWorkingNow = team.some(m=>!m.killed && m.status==='working');
+    const coordHandledStall = !!(leadM && !leadM.killed && leadM.status==='waiting' && leadM.replied && lastMonPost && (Number(leadM.last_read_seq)||0) >= (Number(lastMonPost.seq)||0));
+    const lastTeamSeq = P.length ? P[P.length-1].s : 0;
+    const lastMon = (!finished && !anyWorkingNow && !youItems.length && !coordHandledStall && hasLiveWorkers && lastMonPost && lastTeamSeq <= Number(lastMonPost.seq||0)) ? lastMonPost : null;
+    const fmtStall = raw => {
+      let t = cleanPath(String(raw||''))
+        .replace(/^\s*(?:[-*]|#+)\s+/gm,'')
+        .replace(/\*\*([^*]+)\*\*/g,'$1')
+        .replace(/`([^`]+)`/g,'$1')
+        .replace(/[*`_]*\[stall\][*`_]*[\s:,–—-]*/gi,' ')
+        .replace(/\s+/g,' ').trim();
+      t = t.replace(/^((?:@[#A-Za-z0-9_-]+(?![#A-Za-z0-9_-])[\s,:–—-]*)+)(?=\S)(?!@[#A-Za-z0-9_-])/, (_, m) => m.match(/@[#A-Za-z0-9_-]+/g).join(' ') + ': ');
+      return t.slice(0, 220);
+    };
+    const stall = lastMon ? { seq: Number(lastMon.seq)||0, agent: String(lastMon.agent||'monitor'), text: fmtStall(lastMon.text) } : null;
     const nowIso = new Date().toISOString();
     // Plan threads have no narrator line: use what the first working member in
     // the thread last said, clipped.
@@ -940,9 +1268,11 @@
       phase: vj.phase && vj.phase.label ? {label:String(vj.phase.label).slice(0,40), index:Number(vj.phase.index)||1, total:Number(vj.phase.total)||1} : {label: finished?'Done':'In progress', index:1, total:1},
       done, total: workstreams.length||1, as_of: head, board_head: head, now: nowIso, started: P.length?P[0].t:nowIso, narrator_seq: Number(vj.as_of_seq)||head, finished,
       builtin: snap.builtinOverview === true,
-      starting: snap.builtinOverview === true && !finished && !narratorView && !attention.length && !P.some(p=>p.a!=='coordinator'),
+      stall,
+      starting: snap.builtinOverview === true && !finished && !narratorView && !attention.length && !stall && !P.some(p=>p.a!=='coordinator'),
       latest: lastP?{agent:lastP.a,seq:lastP.s,time:lastP.t,text:lastP.x}:{agent:'coordinator',seq:0,time:nowIso,text:''},
        attention, workstreams, members,
+       hiveThreads: (threadModel({goal: vj.goal, threads: (Array.isArray(vj.threads)?vj.threads:[]).filter(t=>t&&Array.isArray(t.workstreams))}) || {}).threads || [],
        links: (Array.isArray(snap.edges) ? snap.edges : []).map(e=>({from:key(e.from),to:key(e.to)})),
       source: snap.source && typeof snap.source==='object' ? snap.source : null,
       // Progress reel (UI work only): frames the narrator picked; images come from /api/frame.

@@ -14,6 +14,10 @@
 (() => {
   const POLL_MS = 1500;       // live refresh while a swarm is shown
   const IDLE_POLL_MS = 3000;  // re-resolve cadence while there is no swarm
+  // Newest posts carried by a poll; older history is paged in on demand, so a
+  // long-running swarm does not resend its whole board every 1.5s.
+  const TAIL_MSGS = 150;
+  const EARLIER_PAGE = 100;
   const $ = (id) => document.getElementById(id);
   const state = {
     conv: null,       // conversation the shown data was resolved for
@@ -32,6 +36,9 @@
     // The Overview is the default tab; without a narrator (or before it has
     // published) the pane falls back to the Board until the user picks a tab.
     tab: 'feed',
+    // The Graph tab shows either the hive map (threads as cells) or the
+    // @mention graph; the sidecar defaults to the hive map.
+    gview: 'hive',
     tabChosen: false,
     newEdgeKeys: new Set(),
     lastOk: 0,
@@ -541,7 +548,9 @@
         state.conv = conv;
         resetSwarm(null);
       }
-      const q = new URLSearchParams({etag: state.etag});
+      // omitRaw=1 keeps board.jsonl out of the 1.5s poll (the Raw tab fetches
+      // it on demand); tail caps a fresh snapshot to the newest page.
+      const q = new URLSearchParams({etag: state.etag, omitRaw: '1', tail: String(TAIL_MSGS)});
       if (conv) q.set('conversationId', conv);
       const r = await getJson(`/api/swarm?${q}`);
       state.lastOk = Date.now();
@@ -868,6 +877,74 @@
     }
   }
 
+  // --- older history -------------------------------------------------------
+  // The poll carries only the newest TAIL_MSGS posts. When the user scrolls to
+  // the top (or clicks the banner), older posts are paged in from
+  // /api/swarm/messages and prepended to state.snap.messages.
+  function historyState() {
+    const s = state.snap;
+    if (!s) return { hasMore: false };
+    const head = Number(s.head) || 0;
+    const first = s.messages?.[0]?.seq || 0;
+    return {
+      hasMore: !!s.truncated || first > 1,
+      firstSeq: first,
+      head,
+    };
+  }
+
+  async function loadEarlier() {
+    const s = state.snap;
+    const h = historyState();
+    if (!s || !h.hasMore || state.earlierBusy) return;
+    state.earlierBusy = true;
+    setEarlierBanner('loading');
+    try {
+      const q = new URLSearchParams({ limit: String(EARLIER_PAGE), beforeSeq: String(h.firstSeq) });
+      if (state.swarm) q.set('conversationId', state.swarm);
+      const r = await getJson(`/api/swarm/messages?${q}`);
+      if (r && r.stale) {
+        // The board moved on past our cursor: take a fresh snapshot instead.
+        state.etag = '';
+        setEarlierBanner(null);
+        return;
+      }
+      const older = Array.isArray(r?.messages) ? r.messages : [];
+      if (older.length) {
+        const seen = new Set(s.messages.map((m) => m.seq));
+        const prepend = older.filter((m) => !seen.has(m.seq));
+        s.messages = prepend.concat(s.messages);
+        for (const m of prepend) state.msgBySeq.set(m.seq, m);
+        document.body.dataset.earlierLoaded = '1';
+        const feed = $('feed');
+        const before = feed.scrollHeight;
+        renderFeed(new Set());
+        feed.scrollTop += feed.scrollHeight - before;  // keep the reading position
+      }
+      setEarlierBanner(older.length ? null : 'end');
+      if (!older.length) s.truncated = false;
+    } catch (e) {
+      console.warn(e);
+      setEarlierBanner('error');
+    } finally {
+      state.earlierBusy = false;
+    }
+  }
+
+  function setEarlierBanner(kind) {
+    const el = $('earlier-banner');
+    if (!el) return;
+    const h = historyState();
+    const show = kind === 'loading' || kind === 'error' || kind === 'end' || h.hasMore;
+    el.hidden = !show;
+    if (!show) return;
+    el.dataset.state = kind || 'more';
+    el.textContent = kind === 'loading' ? 'Loading older posts…'
+      : kind === 'error' ? 'Could not load older posts — click to retry'
+      : kind === 'end' ? 'Start of the board'
+      : 'Load older posts';
+  }
+
   function renderFeed(newSet = new Set()) {
     const feed = $('feed');
     const wasNearBottom = nearBottom();
@@ -896,7 +973,7 @@
           <div class="feed-empty-title">No posts yet</div>
           <div>Posts to the swarm board will appear here as members talk.</div></div>`;
     }
-    if (state.view === 'board' && state.tab === 'feed') measureClamps();
+    if (state.view === 'board' && state.tab === 'feed') { measureClamps(); setEarlierBanner(null); }
     if ($('f-autoscroll').checked && state.tab === 'feed' &&
         (state.firstLoad || state.stick || (newSet.size && wasNearBottom))) {
       scrollToLatest();
@@ -981,14 +1058,15 @@
     return { d: `M${s1.x},${s1.y} Q${mx},${my} ${e1.x},${e1.y}`, mx, my, end: e1 };
   }
 
-  function renderGraph() {
+  // One graph model for both the live SVG and the GIF export: same nodes,
+  // same edges, same coordinates. opt.upto=null shows everything (live).
+  function graphModel(opt) {
     const s = state.snap;
-    if (!s) return;
-    const svg = $('graph');
-    const width = Math.max(svg.clientWidth || 0, 320);
-    const expandAll = $('g-all').checked;
-    const hideInactive = $('g-hide-inactive')?.checked || false;
-    const all = graphMsgs();
+    if (!s) return null;
+    const width = Math.max(opt.width || $('graph')?.clientWidth || 0, 320);
+    const expandAll = opt.expandAll;
+    const hideInactive = opt.hideInactive;
+    const all = opt.messages;
     const memberNames = new Set(s.members.map((m) => m.name));
     const outsiders = [...new Set(all.map((m) => m.agent))].filter((n) => !memberNames.has(n) && !isRoleWorker(n));
     // Role-worker nodes are left out, which also drops every edge to or from
@@ -998,9 +1076,8 @@
       ...outsiders.map((n) => ({ id: n, row: 2, m: null })),
     ];
 
-    const replaying = replay.idx !== null;
-    if (replaying && replay.idx > all.length) replay.idx = all.length;
-    const upto = replaying ? replay.idx : all.length;
+    const replaying = opt.upto !== null && opt.upto !== undefined;
+    const upto = replaying ? Math.min(opt.upto, all.length) : all.length;
     const msgs = all.slice(0, upto);
     const current = replaying && upto > 0 ? all[upto - 1] : null;
 
@@ -1033,16 +1110,273 @@
     const nodes = hideInactive
       ? allNodes.filter((n) => currentDirect.has(n.id) || (active.has(n.id) && !isKilled(n)))
       : allNodes;
-    const { pos, height } = layout(nodes, width);
-    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    svg.style.height = `${height}px`;
-
-    const isActive = (id) => !replaying || active.has(id);
     let curTargets = new Set();
     if (current) {
       const { direct, viaAll } = targetsOf(current, expandAll);
       curTargets = new Set([...direct, ...viaAll]);
     }
+    // Live view plays the current-edge animation once per message and pulses
+    // freshly arrived edges; the export pass opts out so it never consumes them.
+    const animateCur = !!current && !opt.exporting;
+    const newEdgeKeys = opt.exporting ? new Set() : state.newEdgeKeys;
+    if (!opt.exporting) state.newEdgeKeys = new Set();
+    const { pos, height } = layout(nodes, width);
+    return { nodes, pos, height, width, edges, unaddressed, broadcasts,
+      active, current, curTargets, max: Math.max(1, ...[...edges.entries()]
+        .filter(([k]) => { const [f, t] = k.split('>'); return pos.has(f) && pos.has(t); })
+        .map(([, e]) => e.direct + e.viaAll)), animateCur, newEdgeKeys, all, upto };
+  }
+
+  // --- GIF export -----------------------------------------------------------
+  // Renders the live graph model to a canvas (no DOM clone, so colors are
+  // explicit) and encodes the replay into an animated GIF with SwarmGif.
+  function canvasTheme() {
+    const css = getComputedStyle(document.body);
+    const read = (name, fallback) => (css.getPropertyValue(name) || '').trim() || fallback;
+    return {
+      bg: read('--bg', '#14161a'),
+      fg: read('--ink', '#e6e8eb'),
+      muted: read('--ink-2', '#9aa0aa'),
+      box: read('--card', 'rgba(255,255,255,.06)'),
+      line: read('--line', 'rgba(255,255,255,.16)'),
+      accent: read('--accent', '#6ea8fe'),
+      font: read('--font', 'system-ui, -apple-system, Segoe UI, sans-serif'),
+    };
+  }
+
+  function drawGraphToCanvas(ctx, g, opt) {
+    const t = opt.theme;
+    const scale = opt.scale || 1;
+    const padY = 8, headerH = 36, footerH = 34;
+    const W = opt.width, H = opt.height;
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.fillStyle = t.bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // header: title + step label
+    ctx.fillStyle = t.fg;
+    ctx.font = `600 13px ${t.font}`;
+    ctx.textBaseline = 'middle';
+    const title = String(opt.title || 'Swarm').slice(0, 64);
+    ctx.fillText(title, 14, headerH / 2);
+    ctx.font = `400 11.5px ${t.font}`;
+    ctx.fillStyle = t.muted;
+    const label = opt.stepLabel || '';
+    const tw = ctx.measureText(label).width;
+    ctx.fillText(label, W - 14 - tw, headerH / 2);
+
+    const gx = 0, gy = headerH + padY;
+
+    // edges
+    for (const [k, e] of g.edges) {
+      const [from, to] = k.split('>');
+      const a = g.pos.get(from), b = g.pos.get(to);
+      if (!a || !b) continue;
+      const n = e.direct + e.viaAll;
+      const { d, mx, my, end } = edgeGeom(a, b);
+      const cur = opt.current && from === opt.current.agent &&
+        opt.curTargets && opt.curTargets.has(to);
+      const path = new Path2D(d);
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.lineWidth = 1 + (3 * n) / g.max;
+      ctx.strokeStyle = cur ? t.accent : (e.direct ? t.line : t.line);
+      ctx.globalAlpha = opt.past && !cur ? 0.35 : (e.direct ? 0.9 : 0.55);
+      if (!e.direct) ctx.setLineDash([4, 4]);
+      ctx.stroke(path);
+      ctx.setLineDash([]);
+      // arrowhead
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = cur ? t.accent : t.line;
+      ctx.beginPath();
+      ctx.arc(end.x, end.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      if (n > 1) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = t.muted;
+        ctx.font = `600 10px ${t.font}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(String(n), mx, my);
+        ctx.textAlign = 'left';
+      }
+      ctx.restore();
+    }
+
+    // nodes
+    for (const n of g.nodes) {
+      const p = g.pos.get(n.id);
+      if (!p) continue;
+      const on = !opt.replaying || g.active.has(n.id);
+      const hot = opt.current && (n.id === opt.current.agent || (opt.curTargets && opt.curTargets.has(n.id)));
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.globalAlpha = on ? 1 : 0.35;
+      ctx.beginPath();
+      roundRectPath(ctx, p.x - p.w / 2, p.y - p.h / 2, p.w, p.h, p.h / 2);
+      ctx.fillStyle = hot ? t.accent : t.box;
+      ctx.fill();
+      ctx.lineWidth = hot ? 1.6 : 1;
+      ctx.strokeStyle = hot ? t.accent : t.line;
+      ctx.stroke();
+      ctx.fillStyle = hot ? '#0b0d10' : t.fg;
+      ctx.font = `600 11.5px ${t.font}`;
+      ctx.textBaseline = 'middle';
+      const maxChars = Math.max(4, Math.floor((p.w - 24) / 6.6));
+      const label = n.id.length > maxChars ? n.id.slice(0, maxChars - 1) + '…' : n.id;
+      ctx.fillText(label, p.x - p.w / 2 + 12, p.y + 0.5);
+      ctx.restore();
+    }
+
+    // footer: posts · members
+    ctx.save();
+    ctx.translate(gx, H - footerH / 2);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = t.muted;
+    ctx.font = `400 11.5px ${t.font}`;
+    ctx.textBaseline = 'middle';
+    const posts = g.all.length;
+    ctx.fillText(`${posts} post${posts === 1 ? '' : 's'} · ${g.nodes.length} nodes`, 14, 0);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.arcTo(x + w, y, x + w, y + rr, rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+    ctx.lineTo(x + rr, y + h);
+    ctx.arcTo(x, y + h, x, y + h - rr, rr);
+    ctx.lineTo(x, y + rr);
+    ctx.arcTo(x, y, x + rr, y, rr);
+    ctx.closePath();
+  }
+
+  function gifFilename(title) {
+    const slug = String(title || 'swarm').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+    return `${slug || 'swarm'}-graph.gif`;
+  }
+
+  async function exportGraphGif() {
+    if (state.gifExporting) return;
+    const s = state.snap;
+    if (!s || !window.SwarmGif?.createEncoder) { toast('GIF encoder unavailable.'); return; }
+    const btn = $('graph-export-gif');
+    const lbl = $('graph-export-gif-label');
+    state.gifExporting = true;
+    if (btn) btn.disabled = true;
+    if (lbl) lbl.textContent = 'Exporting…';
+    try {
+      const expandAll = $('g-all').checked;
+      const hideInactive = $('g-hide-inactive')?.checked || false;
+      const speed = parseFloat($('replay-speed').value) || 1;
+      const all = graphMsgs();
+      const title = s.title || 'Swarm';
+      const width = Math.min(720, Math.max(520, Math.round($('graph')?.clientWidth || 640)));
+      const probe = graphModel({ expandAll, hideInactive, messages: all, upto: all.length, width, exporting: true });
+      if (!probe) return;
+      // Cap frames on huge swarms: sample evenly so the arc still reads.
+      const MAX_STEPS = 120;
+      const stepKs = [];
+      if (all.length <= MAX_STEPS) {
+        for (let k = 1; k <= all.length; k++) stepKs.push(k);
+      } else {
+        for (let i = 0; i < MAX_STEPS; i++) {
+          const k = Math.round(1 + (i * (all.length - 1)) / (MAX_STEPS - 1));
+          if (stepKs[stepKs.length - 1] !== k) stepKs.push(k);
+        }
+      }
+      const headerH = 36, footerH = 34, padY = 8;
+      const logicalH = Math.ceil(headerH + padY * 2 + probe.height + footerH);
+      const scale = logicalH > 900 ? 900 / logicalH : 1;
+      const cw = Math.max(1, Math.round(width * scale));
+      const ch = Math.max(1, Math.round(logicalH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = cw; canvas.height = ch;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('canvas 2d unavailable');
+      const theme = canvasTheme();
+      const frame = (k) => {
+        const g = graphModel({ expandAll, hideInactive, messages: all, upto: k, width, exporting: true });
+        drawGraphToCanvas(ctx, g, {
+          theme, width, height: logicalH, scale, title, stepLabel: `${k} / ${all.length}`,
+          replaying: true, current: g.current, curTargets: g.curTargets, past: k < all.length,
+        });
+        return ctx.getImageData(0, 0, cw, ch).data;
+      };
+      const delayFor = (k) => {
+        const base = Math.round(Math.min(1400, Math.max(260, 700 / speed)));
+        return k === 0 ? Math.round(base * 1.2) : base;
+      };
+      const frames = [];
+      const first = graphModel({ expandAll, hideInactive, messages: all, upto: 0, width, exporting: true });
+      drawGraphToCanvas(ctx, first, { theme, width, height: logicalH, scale, title, stepLabel: `0 / ${all.length}`, replaying: true, current: null, curTargets: new Set(), past: true });
+      const startPx = new Uint8Array(ctx.getImageData(0, 0, cw, ch).data);
+      const enc = window.SwarmGif.createEncoder({ width: cw, height: ch, sampleFrames: [startPx], repeat: 0, useDelta: stepKs.length > 1 });
+      enc.addFrame(startPx, delayFor(0));
+      for (let i = 0; i < stepKs.length; i++) {
+        enc.addFrame(frame(stepKs[i]), delayFor(stepKs[i]));
+        if (lbl && (i % 5 === 0)) lbl.textContent = `${Math.round(((i + 1) / stepKs.length) * 100)}%`;
+        if (i % 8 === 7) await new Promise((r) => setTimeout(r, 0));
+      }
+      const bytes = enc.finish();
+      const blob = new Blob([bytes], { type: 'image/gif' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = gifFilename(title);
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast(`Exported ${gifFilename(title)} (${stepKs.length + 1} frames, ${fmtBytes(bytes.length)})`);
+    } catch (e) {
+      console.warn(e);
+      toast('GIF export failed.');
+    } finally {
+      state.gifExporting = false;
+      if (btn) btn.disabled = false;
+      if (lbl) lbl.textContent = 'GIF';
+    }
+  }
+
+  function renderGraph() {
+    if (!state.snap) return;
+    // The hive map is its own renderer: it derives per-bee state from the posts
+    // up to the replay point and draws SVG hexes, so the mention graph is moot.
+    if (state.gview === 'hive') {
+      const hive = $('hive');
+      $('graph')?.classList.add('hidden');
+      document.querySelector('.graph-legend')?.classList.add('hidden');
+      if (hive && window.SwarmHive?.map) {
+        hive.classList.remove('hidden');
+        window.SwarmHive.map(state.snap, hive, { seq: replay.idx == null ? null : graphMsgs()[replay.idx - 1]?.seq ?? null });
+      }
+      return;
+    }
+    $('hive')?.classList.add('hidden');
+    $('graph')?.classList.remove('hidden');
+    document.querySelector('.graph-legend')?.classList.remove('hidden');
+    const svg = $('graph');
+    const expandAll = $('g-all').checked;
+    const hideInactive = $('g-hide-inactive')?.checked || false;
+    const g = graphModel({
+      expandAll, hideInactive, messages: graphMsgs(),
+      upto: replay.idx, width: svg.clientWidth, exporting: false,
+    });
+    if (!g) return;
+    const { nodes, pos, height, width, edges, unaddressed, broadcasts, active, current, curTargets } = g;
+    const all = g.all, upto = g.upto;
+    const replaying = replay.idx !== null;
+    if (current) replay.animatedSeq = current.seq;
+    const animateCur = g.animateCur;
+    const newEdgeKeys = g.newEdgeKeys;
+    const max = g.max;
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.style.height = `${height}px`;
+
+    const isActive = (id) => !replaying || active.has(id);
     const isCur = (from, to) => current && from === current.agent && curTargets.has(to);
     // renderGraph rebuilds the SVG on every snapshot change (member
     // transcripts change it every poll while members work), on resize and on
@@ -1050,16 +1384,8 @@
     // over. Each one plays once, for the message that caused it: the current
     // replay message's dot and pulse only the first time that message is
     // shown (stepping away and back plays them again), and live pulses for
-    // new posts only in the first render after they arrive.
-    const animateCur = !!current && current.seq !== replay.animatedSeq;
-    replay.animatedSeq = current ? current.seq : null;
-    const newEdgeKeys = state.newEdgeKeys;
-    state.newEdgeKeys = new Set();
-
-    const visibleEdgeTotals = [...edges.entries()]
-      .filter(([k]) => { const [from, to] = k.split('>'); return pos.has(from) && pos.has(to); })
-      .map(([, e]) => e.direct + e.viaAll);
-    const max = Math.max(1, ...visibleEdgeTotals);
+    // new posts only in the first render after they arrive. `animateCur` and
+    // `newEdgeKeys` come from graphModel so the export pass never mutates them.
     let edgesSvg = '', countsSvg = '', dots = '', curIdx = 0;
     for (const [k, e] of edges) {
       const [from, to] = k.split('>');
@@ -1237,8 +1563,37 @@
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
 
+  // The Raw tab is not part of the poll payload, so fetch it the first time the
+  // tab is shown (and again when the swarm changes).
+  async function ensureRaw(kind) {
+    const s = state.snap;
+    if (!s) return;
+    if (s.raw && s.rawKey === `${state.swarm}:${state.rawKind}`) return;
+    if (state.rawLoading === `${state.swarm}:${kind}`) return;
+    state.rawLoading = `${state.swarm}:${kind}`;
+    try {
+      const q = new URLSearchParams();
+      if (state.swarm) q.set('conversationId', state.swarm);
+      const r = await getJson(`/api/swarm/raw?${q}`);
+      if (r && r.raw) {
+        s.raw = r.raw;
+        s.rawKey = `${state.swarm}:${state.rawKind}`;
+      }
+    } catch (e) {
+      console.warn(e);
+    } finally {
+      state.rawLoading = '';
+      if (state.tab === 'raw') renderRaw();
+    }
+  }
+
   function renderRaw() {
     const s = state.snap;
+    if (!s.raw) {
+      ensureRaw(state.rawKind);
+      $('raw').textContent = '(loading…)';
+      return;
+    }
     const text = s.raw?.[state.rawKind] ?? '';
     const file = { members: 'members.json', board: 'board.jsonl', view: 'view.json' }[state.rawKind] || '';
     const lines = text ? text.split('\n').filter(Boolean).length : 0;
@@ -2140,13 +2495,37 @@
     if (open) state.stick = false;
   });
   $('jump-latest').addEventListener('click', () => scrollToLatest('smooth'));
+  $('graph-export-gif')?.addEventListener('click', () => exportGraphGif());
+  document.querySelectorAll('[data-gview]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const v = b.dataset.gview;
+      if (v === state.gview) return;
+      state.gview = v;
+      document.querySelectorAll('[data-gview]').forEach((x) => {
+        const on = x.dataset.gview === v;
+        x.classList.toggle('on', on);
+        x.setAttribute('aria-pressed', String(on));
+      });
+      // The hive map needs a fresh measure: it sizes hexagons to its pane.
+      document.querySelectorAll('#hive, #graph').forEach((e) => { e.classList.remove('hidden'); });
+      renderGraph();
+    });
+  });
+  $('earlier-banner')?.addEventListener('click', () => loadEarlier());
+  $('earlier-banner')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); loadEarlier(); }
+  });
   $('f-autoscroll').addEventListener('input', () => {
     if ($('f-autoscroll').checked && feedShown()) scrollToLatest();
   });
   window.addEventListener('scroll', () => {
     // Other tabs share the window's scroll position; only the feed's scrolling
     // says whether the user is following the newest post.
-    if (feedShown()) state.stick = nearBottom();
+    if (feedShown()) {
+      state.stick = nearBottom();
+      // Reaching the top of a tail-capped board pages in older history.
+      if (window.scrollY <= 0) loadEarlier();
+    }
     $('tab-feed').querySelector('.toolbar').classList.toggle('stuck', window.scrollY > 0);
     updateJump();
   }, { passive: true });

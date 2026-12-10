@@ -1499,7 +1499,70 @@ export function getSwarmData(query = {}, tabs = defaultTabs()) {
   if (query.etag && query.etag === etag) {
     return { conversationId: conv, swarm, member, unchanged: true, etag };
   }
-  return { conversationId: conv, swarm, member, ...snap, ...unseenBy(snap, member), etag };
+  // Polls pass omitRaw=1 so board.jsonl is not re-serialized on every member
+  // transcript change; the Raw tab then fetches /api/swarm/raw on demand.
+  const omitRaw = query.omitRaw === '1' || query.omitRaw === 'true';
+  const body = omitRaw ? { ...snap, raw: undefined } : snap;
+  if (omitRaw) delete body.raw;
+  // tail=N caps a full snapshot to the newest N posts, for a client that then
+  // pages older history through /api/swarm/messages.
+  const tailCount = parseInt(query.tail, 10) > 0 ? parseInt(query.tail, 10) : 0;
+  if (tailCount > 0 && body.messages && body.messages.length > tailCount) {
+    body.messages = body.messages.slice(-tailCount);
+    body.truncated = true;
+  }
+  return { conversationId: conv, swarm, member, ...body, ...unseenBy(snap, member), etag };
+}
+
+// Lazy Raw tab payload: the raw files alone, so /api/swarm can stay omitRaw.
+export function getRawFiles(query = {}) {
+  let conv = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
+  if (conv === 'auto' || !conv) {
+    const list = listAvailableSwarms();
+    if (list.length > 0) conv = list[0].id;
+  }
+  if (!conv || !ID_RE.test(conv)) return { conversationId: conv || null, swarm: null, raw: null };
+  const { appData, swarm, remote } = resolve(conv);
+  if (!swarm) return { conversationId: conv, swarm: null, raw: null };
+  const snap = remote ? remoteSnapshot(appData, swarm, remote) : snapshot(appData, swarm);
+  return { conversationId: conv, swarm, raw: snap.raw || null };
+}
+
+// Paged older history for a client that opened /api/swarm with ?tail=N:
+// returns the messages before `beforeSeq`, plus the board's first seq so the
+// client can tell whether its slice is still anchored. `stale: true` when the
+// cursor no longer matches the board (the client then reloads the snapshot).
+export function getEarlierMessages(query = {}) {
+  let conv = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
+  if (conv === 'auto' || !conv) {
+    const list = listAvailableSwarms();
+    if (list.length > 0) conv = list[0].id;
+  }
+  if (!conv || !ID_RE.test(conv)) return { conversationId: conv || null, swarm: null, messages: [] };
+  const { appData, swarm, remote } = resolve(conv);
+  if (!swarm) return { conversationId: conv, swarm: null, messages: [] };
+  const snap = remote ? remoteSnapshot(appData, swarm, remote) : snapshot(appData, swarm);
+  const all = snap.messages || [];
+  const beforeSeq = Number(query.beforeSeq);
+  const limitRaw = parseInt(query.limit, 10);
+  const limit = limitRaw > 0 ? Math.min(limitRaw, 500) : 100;
+  if (!Number.isFinite(beforeSeq) || beforeSeq <= 0) {
+    // No cursor: hand back the newest page so a fresh client has something.
+    return {
+      conversationId: conv, swarm, ...unseenBy(snap, ''), messages: all.slice(-limit),
+      firstSeq: all.length ? all[0].seq : 0, headSeq: snap.head, hasMore: all.length > limit,
+    };
+  }
+  const idx = all.findIndex((m) => m.seq === beforeSeq);
+  if (idx < 0) return { conversationId: conv, swarm, stale: true, messages: [] };
+  const start = Math.max(0, idx - limit);
+  return {
+    conversationId: conv, swarm,
+    messages: all.slice(start, idx),
+    firstSeq: all.length ? all[0].seq : 0,
+    headSeq: snap.head,
+    hasMore: start > 0,
+  };
 }
 
 const FRAME_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };

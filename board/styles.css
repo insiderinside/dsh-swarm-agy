@@ -1019,3 +1019,16 @@ code, pre, kbd, samp, .mono, .ts { font-variation-settings: normal; }
   text-align: center; padding: 28px 14px;
   font-size: var(--text-sm); color: var(--sw-fg-muted);
 }
+
+/* Older-history banner: shown above the feed while a tail-capped board has
+   posts before the loaded slice. Click (or reaching the top) pages them in. */
+.earlier-banner {
+  margin: 8px 16px 0; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid var(--line, rgba(255,255,255,.12));
+  background: var(--card, rgba(255,255,255,.04)); color: var(--ink-2, #9aa0aa);
+  font-size: 12px; text-align: center; cursor: pointer; user-select: none;
+}
+.earlier-banner:hover { background: rgba(255,255,255,.08); color: var(--ink, #e6e8eb); }
+.earlier-banner[data-state="loading"] { cursor: progress; opacity: .7; }
+.earlier-banner[data-state="error"] { border-color: rgba(255,120,120,.5); color: #ff9a9a; }
+.earlier-banner[data-state="end"] { cursor: default; opacity: .6; }
