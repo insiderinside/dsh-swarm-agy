@@ -476,6 +476,9 @@
     state.firstLoad = true;
     state.stick = true;
     state.targetSeq = null;
+    // History paging is per swarm: a page loaded for the old swarm says nothing
+    // about the new one.
+    state.historyHasMore = null;
     clearTimeout(state.targetTimer);
     mdCache.clear();
     state.msgBySeq.clear();
@@ -886,11 +889,11 @@
     if (!s) return { hasMore: false };
     const head = Number(s.head) || 0;
     const first = s.messages?.[0]?.seq || 0;
-    return {
-      hasMore: !!s.truncated || first > 1,
-      firstSeq: first,
-      head,
-    };
+    // The server's hasMore wins once a page has been fetched: `truncated` only
+    // describes the tail request, so leaving it in the condition would keep
+    // asking for history that does not exist.
+    const hasMore = state.historyHasMore == null ? (!!s.truncated || first > 1) : state.historyHasMore;
+    return { hasMore, firstSeq: first, head };
   }
 
   async function loadEarlier() {
@@ -910,6 +913,8 @@
         return;
       }
       const older = Array.isArray(r?.messages) ? r.messages : [];
+      // The server is the authority on whether anything older exists.
+      if (typeof r?.hasMore === 'boolean') state.historyHasMore = r.hasMore;
       if (older.length) {
         const seen = new Set(s.messages.map((m) => m.seq));
         const prepend = older.filter((m) => !seen.has(m.seq));
@@ -921,8 +926,7 @@
         renderFeed(new Set());
         feed.scrollTop += feed.scrollHeight - before;  // keep the reading position
       }
-      setEarlierBanner(older.length ? null : 'end');
-      if (!older.length) s.truncated = false;
+      setEarlierBanner(older.length && state.historyHasMore !== false ? null : 'end');
     } catch (e) {
       console.warn(e);
       setEarlierBanner('error');
@@ -2489,7 +2493,7 @@
     if (state.snap && tab === 'overview') renderOverview();
     if (state.snap && tab === 'members') renderMembers();
     if (state.snap && tab === 'raw') renderRaw();
-    if (state.snap && tab === 'feed') measureClamps();
+    if (state.snap && tab === 'feed') { measureClamps(); setEarlierBanner(null); }
     syncWatchdog();
     updateJump();
   }

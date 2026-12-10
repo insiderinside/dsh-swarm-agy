@@ -187,6 +187,20 @@ async function loadHive(fnNames) {
   assert.ok(src.includes('fitCanvasText(ctx, `${posts} post'), 'footer is fitted');
 }
 
+// --- 3c. History paging: the banner must be shown and then stop ------------
+{
+  const app = fs.readFileSync(board('app.js'), 'utf8');
+  // A truncated tail must offer the banner, and the server's hasMore must win
+  // once a page is in, or paging either never starts or never stops.
+  assert.match(app, /state\.historyHasMore == null \? \(!!s\.truncated \|\| first > 1\)/);
+  assert.match(app, /typeof r\?\.hasMore === 'boolean'/);
+  // Selecting the feed tab has to evaluate the banner: it is the only path
+  // that runs when the board first lands on that tab.
+  assert.match(app, /tab === 'feed'\) \{ measureClamps\(\); setEarlierBanner\(null\); \}/);
+  // A new swarm must not inherit the old swarm's paging verdict.
+  assert.match(app, /state\.historyHasMore = null/);
+}
+
 // --- 4. gif.js: the encoder produces a real GIF89a -------------------------
 {
   const src = fs.readFileSync(board('gif.js'), 'utf8');
