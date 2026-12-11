@@ -44,47 +44,12 @@ function named(lowerText, lowerName) {
   return m ? namedToken(lowerText, m[1]) : false;
 }
 
-function extractMentionTokens(lowerText) {
-  const tokens = new Set();
-  for (let i = lowerText.indexOf('@'); i >= 0; i = lowerText.indexOf('@', i + 1)) {
-    if (i > 0) {
-      // Spreading the last two code units yields the whole preceding rune
-      // even when it is a surrogate pair.
-      const before = [...lowerText.slice(Math.max(0, i - 2), i)].pop();
-      if (NAME_RUNE.test(before)) continue;
-    }
-    let j = i + 1;
-    while (j < lowerText.length) {
-      const r = String.fromCodePoint(lowerText.codePointAt(j));
-      if (!NAME_RUNE.test(r)) break;
-      j += r.length;
-    }
-    if (j > i + 1) tokens.add(lowerText.slice(i + 1, j));
-  }
-  return tokens;
-}
-
-const NON_NAME_RUNE = /[^\p{L}\p{Nd}_-]/u;
-
 // {mentions: the names text calls on by name or copy prefix, all: @all}.
 export function mentionsOf(text, names) {
   const lower = String(text || '').toLowerCase();
-  const tokens = extractMentionTokens(lower);
-  const matched = [];
-  for (const n of names) {
-    const ln = String(n).toLowerCase();
-    if (!ln) continue;
-    const hit = NON_NAME_RUNE.test(ln)
-      ? named(lower, ln)
-      : (tokens.has(ln) || (() => {
-          const m = ln.match(/^(.+)-\d+$/);
-          return m ? tokens.has(m[1]) : false;
-        })());
-    if (hit) matched.push(n);
-  }
   return {
-    mentions: matched,
-    all: tokens.has('all'),
+    mentions: names.filter((n) => named(lower, String(n).toLowerCase())),
+    all: named(lower, 'all'),
   };
 }
 

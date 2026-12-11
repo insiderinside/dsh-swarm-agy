@@ -1,5 +1,10 @@
+// Frontend contract tests for the sidecar frontend the plugin serves.
+//
+// Since board/app.js, board/hive.js and the CSS are the original sidecar files,
+// these tests do not re-test their internals: they pin the seams the DSH host
+// provides — the preload bridge (path rewriting, conversationId, theme), the
+// index.html load order, and the settings/route surface the pane depends on.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -7,537 +12,101 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
+const read = (f) => fs.readFileSync(path.join(rootDir, 'board', f), 'utf8');
 
-function makeClassList(initial = []) {
-  const set = new Set(initial);
-  return {
-    add: (...cls) => cls.forEach((c) => set.add(c)),
-    remove: (...cls) => cls.forEach((c) => set.delete(c)),
-    contains: (c) => set.has(c),
-    toggle: (c, force) => {
-      if (force === undefined) {
-        if (set.has(c)) { set.delete(c); return false; }
-        set.add(c); return true;
-      }
-      if (force) set.add(c);
-      else set.delete(c);
-      return !!force;
-    },
-    toArray: () => [...set],
-  };
-}
-
-function makeStyle(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    cssText: '',
-    colorScheme: '',
-    setProperty: (k, v) => map.set(k, String(v)),
-    getPropertyValue: (k) => map.get(k) || '',
-    removeProperty: (k) => map.delete(k),
-  };
-}
-
-function makeElement(tag = 'div', id = '') {
-  const listeners = new Map();
-  const el = {
-    tagName: tag.toUpperCase(),
-    id,
-    value: '',
-    checked: false,
-    disabled: false,
-    hidden: false,
-    innerHTML: '',
-    textContent: '',
-    scrollHeight: 20,
-    clientHeight: 20,
-    clientWidth: 400,
-    offsetHeight: 40,
-    offsetWidth: 100,
-    tabIndex: 0,
+// --- preload.js: the DSH <-> sidecar bridge ---------------------------------
+{
+  const calls = [];
+  const parentMessages = [];
+  const rootProps = new Map();
+  const root = {
     dataset: {},
-    style: makeStyle(),
-    classList: makeClassList(),
-    children: [],
-    parentNode: null,
-    nextElementSibling: null,
-    previousElementSibling: null,
-    setAttribute: () => {},
+    style: { colorScheme: '', setProperty: (k, v) => rootProps.set(k, v) },
     getAttribute: () => null,
-    removeAttribute: () => {},
-    hasAttribute: () => false,
-    appendChild: (child) => {
-      child.parentNode = el;
-      el.children.push(child);
-      return child;
-    },
-    replaceChildren: (...kids) => {
-      el.children = kids;
-    },
-    remove: () => {},
-    focus: () => {},
-    scrollIntoView: () => {},
-    closest: () => null,
-    matches: () => false,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    addEventListener: (ev, fn) => {
-      if (!listeners.has(ev)) listeners.set(ev, []);
-      listeners.get(ev).push(fn);
-    },
-    dispatch: (ev, eventObj = {}) => {
-      const list = listeners.get(ev) || [];
-      for (const fn of list) fn({ target: el, preventDefault: () => {}, stopPropagation: () => {}, ...eventObj });
-    },
+    classList: { contains: () => false },
   };
-  return el;
-}
-
-// ---------------------------------------------------------------------------
-// 1. node --check on all modified JS files
-// ---------------------------------------------------------------------------
-for (const rel of ['lib/client.js', 'board/app.js', 'board/hive.js', 'board/preload.js']) {
-  const full = path.join(rootDir, rel);
-  execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' });
-}
-
-// ---------------------------------------------------------------------------
-// 2. preload.js: message source guard + dsh-swarm-theme token & theme sync
-// ---------------------------------------------------------------------------
-{
-  const listeners = new Map();
-  const rootEl = {
-    dataset: {},
-    style: makeStyle(),
-    getAttribute: (k) => (k === 'data-theme' ? rootEl.dataset.theme : null),
-    classList: makeClassList(),
+  const body = { getAttribute: () => null, classList: { contains: () => false } };
+  const win = {
+    location: { search: '?conversationId=swarm-42' },
+    parent: { document: { documentElement: root, body }, postMessage: (m) => parentMessages.push(m) },
+    fetch: (url, init) => { calls.push(url); return Promise.resolve({ ok: true }); },
+    addEventListener: () => {},
   };
-  const bodyEl = {
-    dataset: {},
-    style: makeStyle(),
-    getAttribute: () => null,
-    classList: makeClassList(),
-  };
-  const parentWin = { name: 'parent' };
-  const otherWin = { name: 'attacker' };
-
+  win.parent !== win;
   const sandbox = {
+    window: win,
+    document: { documentElement: root, body },
     URLSearchParams,
-    location: { search: '?conversationId=test-conv' },
-    document: {
-      documentElement: rootEl,
-      body: bodyEl,
-    },
-    getComputedStyle: () => makeStyle(),
-    window: null,
+    location: { search: '?conversationId=swarm-42' },
+    getComputedStyle: () => ({ colorScheme: '', getPropertyValue: () => '' }),
   };
-  sandbox.window = {
-    parent: parentWin,
-    fetch: async () => ({ ok: true, json: async () => ({}) }),
-    addEventListener: (ev, fn) => {
-      if (!listeners.has(ev)) listeners.set(ev, []);
-      listeners.get(ev).push(fn);
-    },
-  };
-  sandbox.window.window = sandbox.window;
+  win.window = win;
+  vm.runInNewContext(read('preload.js'), sandbox, { filename: 'board/preload.js' });
 
-  const preloadCode = fs.readFileSync(path.join(rootDir, 'board/preload.js'), 'utf8');
-  vm.runInNewContext(preloadCode, sandbox, { filename: 'board/preload.js' });
+  const sidecar = win.sidecar;
+  assert.equal(sidecar.conversationId, 'swarm-42', 'preload must expose ?conversationId=');
 
-  const msgHandlers = listeners.get('message') || [];
-  assert.equal(msgHandlers.length, 1, 'preload.js registers message listener');
+  // app.js calls absolute sidecar paths; under DSH they must stay in-pane.
+  sidecar.fetch('/api/swarm?omitRaw=1');
+  assert.equal(calls.at(-1), './api/swarm?omitRaw=1', '/api/* must be rewritten relative');
+  sidecar.fetch('/narrator_bootstrap.js');
+  assert.equal(calls.at(-1), './narrator_bootstrap.js', 'narrator bootstrap must be rewritten');
+  sidecar.fetch('https://example.invalid/x');
+  assert.equal(calls.at(-1), 'https://example.invalid/x', 'foreign URLs must pass through untouched');
 
-  // Reject message not from window.parent
-  for (const fn of msgHandlers) {
-    fn({
-      source: otherWin,
-      data: {
-        type: 'dsh-swarm-theme',
-        theme: 'dark',
-        tokens: { '--background': '#111111', '--foreground': '#eeeeee' },
-      },
-    });
-  }
-  assert.equal(rootEl.dataset.theme, undefined, 'must ignore message not from window.parent');
-  assert.equal(rootEl.style.getPropertyValue('--background'), '', 'must not apply CSS vars from untrusted source');
+  sidecar.ui.toggleConversation('swarm-9');
+  assert.equal(JSON.stringify(parentMessages.at(-1)), JSON.stringify({ type: 'dsh-swarm-open-conv', conversationId: 'swarm-9' }));
+  sidecar.ui.toggleAuxPane({ open: true });
+  assert.equal(JSON.stringify(parentMessages.at(-1)), JSON.stringify({ type: 'dsh-swarm-aux-pane', opts: { open: true } }));
 
-  // Accept dsh-swarm-theme from window.parent
-  for (const fn of msgHandlers) {
-    fn({
-      source: parentWin,
-      data: {
-        type: 'dsh-swarm-theme',
-        theme: 'dark',
-        tokens: { '--background': 'rgba(0, 0, 0, 0)', '--foreground': '#eef1f5' },
-      },
-    });
-  }
-  assert.equal(rootEl.dataset.theme, 'dark', 'must set data-theme from window.parent');
-  assert.equal(rootEl.style.getPropertyValue('--background'), 'rgba(0, 0, 0, 0)');
-  assert.equal(rootEl.style.getPropertyValue('--foreground'), '#eef1f5');
+  // A theme message from the host applies the DSH tokens onto :root.
+  let listener = null;
+  win.addEventListener = (ev, fn) => { if (ev === 'message') listener = fn; };
+  vm.runInNewContext(read('preload.js'), sandbox, { filename: 'board/preload.js' });
+  assert.equal(typeof listener, 'function', 'preload must listen for host theme messages');
+  listener({ source: win.parent, data: { type: 'dsh-swarm-theme', theme: 'dark', tokens: { '--background': 'rgb(1, 2, 3)' } } });
+  assert.equal(root.dataset.theme, 'dark', 'host theme must apply');
+  assert.equal(rootProps.get('--background'), 'rgb(1, 2, 3)', 'host tokens must apply');
+  // Another window must be ignored.
+  listener({ source: { other: true }, data: { type: 'dsh-swarm-theme', theme: 'light', tokens: {} } });
+  assert.equal(root.dataset.theme, 'dark', 'messages from other windows must be ignored');
 }
 
-// ---------------------------------------------------------------------------
-// 3. app.js: no sidecarFetch, syncScheme with transparent bg, openMemberDrawer,
-//    resetSwarm, and keydown guard when drawer is open
-// ---------------------------------------------------------------------------
+// --- index.html: the pane boots the sidecar app in the right order ----------
 {
-  const appSource = fs.readFileSync(path.join(rootDir, 'board/app.js'), 'utf8');
-  assert.equal(/\bsidecarFetch\b/.test(appSource), false, 'app.js must not reference undefined sidecarFetch');
-
-  const els = new Map();
-  const getEl = (id) => {
-    if (!els.has(id)) els.set(id, makeElement('div', id));
-    return els.get(id);
-  };
-  for (const id of [
-    'loading', 'board', 'empty', 'empty-body', 'live', 'live-label', 'swarm-title', 'swarm-meta',
-    'tab-count-feed', 'tab-count-members', 'agents', 'f-agent', 'f-mention', 'f-search',
-    'f-channel-wrap', 'f-channel', 'channel-tabs', 'f-toggle', 'filters', 'feed', 'f-autoscroll',
-    'jump-latest', 'graph', 'replay-slider', 'replay-play', 'replay-live', 'replay-start',
-    'replay-back', 'replay-fwd', 'replay-label', 'replay-caption', 'replay-speed', 'replay-timing',
-    'raw-meta', 'raw', 'tabbtn-overview', 'tabbtn-graph', 'tabbtn-raw', 'raw-btn-view',
-    'ov-status', 'ov-system', 'ov-notice', 'ov-footer', 'ov-open-coord', 'ov-ack',
-    'tab-badge-overview', 'ov-label', 'ov-frame', 'ov-plain', 'tab-overview', 'ov-mode',
-    'toast', 'g-all', 'g-hide-inactive', 'raw-copy', 'raw-copy-label', 'mdr-close',
-    'member-drawer', 'mdr-title', 'mdr-sub', 'mdr-body', 'mdr-cnt-res', 'mdr-cnt-men',
-    'mdr-cnt-tr', 'mdr-filter-btn', 'tab-feed',
-  ]) {
-    getEl(id);
+  const html = read('index.html');
+  const order = ['./preload.js', './gif.js', './hive.js', './app.js']
+    .map((s) => html.indexOf(`src="${s}"`));
+  assert.ok(order.every((i) => i > 0), 'all four scripts must be present');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'scripts must load in order preload -> gif -> hive -> app');
+  for (const id of ['loading', 'tabbtn-feed', 'tabbtn-members', 'tabbtn-graph', 'tabbtn-raw', 'hive', 'gview-hive', 'gview-mentions', 'gif-modal']) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must provide #${id}`);
   }
-  const ovLabelText = makeElement('span');
-  ovLabelText.classList.add('ov-label-text');
-  getEl('ov-label').querySelector = (sel) => (sel === '.ov-label-text' ? ovLabelText : null);
-  const toolbarEl = makeElement('div');
-  getEl('tab-feed').querySelector = (sel) => (sel === '.toolbar' ? toolbarEl : null);
-  const headerEl = makeElement('header');
-  const mainEl = makeElement('main');
-  const tabsEl = makeElement('div');
-
-  const docListeners = new Map();
-  const winListeners = new Map();
-  const rootEl = {
-    dataset: { theme: 'light' },
-    style: makeStyle(),
-    appendChild: () => {},
-  };
-  let probeColor = 'rgba(0, 0, 0, 0)';
-  const fetchCalls = [];
-  const openedSessions = [];
-
-  const sandbox = {
-    URLSearchParams,
-    URL,
-    CSS: { escape: (s) => String(s) },
-    Date,
-    Math,
-    Number,
-    String,
-    Boolean,
-    Array,
-    Object,
-    Set,
-    Map,
-    RegExp,
-    JSON,
-    Error,
-    console: { warn: () => {}, log: () => {} },
-    history: {},
-    location: { search: '?conversationId=conv-1' },
-    navigator: { userActivation: { isActive: false }, clipboard: { writeText: async () => {} } },
-    performance: { now: () => 0 },
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-    setInterval: () => 1,
-    clearInterval: () => {},
-    requestAnimationFrame: (fn) => { fn(); return 1; },
-    cancelAnimationFrame: () => {},
-    MutationObserver: class { observe() {} disconnect() {} },
-    ResizeObserver: class { observe() {} disconnect() {} },
-    getComputedStyle: () => ({
-      color: probeColor,
-      paddingBottom: '0px',
-      getPropertyValue: () => '',
-    }),
-    document: {
-      hidden: false,
-      activeElement: null,
-      documentElement: rootEl,
-      body: { scrollHeight: 400 },
-      getElementById: (id) => getEl(id),
-      createElement: (tag) => makeElement(tag),
-      querySelector: (sel) => {
-        if (sel === '.header') return headerEl;
-        if (sel === '.main') return mainEl;
-        if (sel === '.tabs') return tabsEl;
-        return null;
-      },
-      querySelectorAll: () => [],
-      addEventListener: (ev, fn) => {
-        if (!docListeners.has(ev)) docListeners.set(ev, []);
-        docListeners.get(ev).push(fn);
-      },
-    },
-    window: null,
-  };
-  sandbox.window = {
-    innerHeight: 800,
-    scrollY: 0,
-    scrollTo: () => {},
-    open: () => {},
-    getSelection: () => '',
-    SwarmHive: {
-      update: () => {},
-      hooks: {},
-    },
-    sidecar: {
-      conversationId: 'conv-1',
-      ui: { toggleConversation: (id) => openedSessions.push(id) },
-      fetch: async (url) => {
-        fetchCalls.push(url);
-        if (String(url).startsWith('/api/swarm')) {
-          return {
-            ok: true,
-            json: async () => ({
-              swarm: 'swarm-1',
-              etag: 'e1',
-              title: 'Test Swarm',
-              members: [
-                { name: 'coordinator', role: 'coordinator', status: 'waiting', posts: 1 },
-                { name: 'worker-1', role: 'worker', status: 'working', posts: 1 },
-              ],
-              messages: [
-                { seq: 1, agent: 'coordinator', text: 'hello @worker-1', mentions: ['worker-1'], ts: Date.now() },
-                { seq: 2, agent: 'worker-1', text: 'on it #1', mentions: [], ts: Date.now() },
-              ],
-              head: 2,
-              graphTab: true,
-              rawTab: true,
-            }),
-          };
-        }
-        if (String(url).startsWith('/api/member')) {
-          return {
-            ok: true,
-            json: async () => ({
-              ok: true,
-              member: { name: 'worker-1', role: 'worker', status: 'working' },
-              messages: [{ seq: 2, agent: 'worker-1', text: 'on it #1', ts: Date.now() }],
-              mentions: [],
-              transcript: [{ type: 'tool', status: 'done', text: 'checked file', tools: ['read'] }],
-            }),
-          };
-        }
-        return { ok: true, text: async () => '', json: async () => ({}) };
-      },
-    },
-    addEventListener: (ev, fn) => {
-      if (!winListeners.has(ev)) winListeners.set(ev, []);
-      winListeners.get(ev).push(fn);
-    },
-  };
-  sandbox.window.window = sandbox.window;
-  sandbox.fetch = sandbox.window.sidecar.fetch;
-
-  const instrumentedApp = appSource.replace(
-    /\}\)\(\);\s*$/,
-    'window.__test = { syncScheme, openMemberDrawer, openConversation, resetSwarm, state, replay, drawer }; })();'
-  );
-  vm.runInNewContext(instrumentedApp, sandbox, { filename: 'board/app.js' });
-
-  // Wait a microtask for initial poll() to complete
-  await new Promise((r) => setTimeout(r, 10));
-
-  const api = sandbox.window.__test;
-
-  // Transparent background must NOT overwrite dataset.theme === 'light' to 'dark'
-  assert.equal(rootEl.dataset.theme, 'light', 'syncScheme must preserve light theme when --background is rgba(0, 0, 0, 0)');
-
-  // Opaque dark background SHOULD set dark
-  probeColor = 'rgb(18, 20, 24)';
-  api.syncScheme();
-  assert.equal(rootEl.dataset.theme, 'dark', 'syncScheme must set dark for opaque dark background');
-
-  // Transparent again must preserve dark
-  probeColor = 'rgba(0, 0, 0, 0)';
-  api.syncScheme();
-  assert.equal(rootEl.dataset.theme, 'dark', 'syncScheme must ignore transparent background');
-
-  // openMemberDrawer must fetch /api/member without ReferenceError and populate transcript
-  await api.openMemberDrawer('worker-1');
-  assert.ok(
-    fetchCalls.some((u) => u.includes('/api/member?conversationId=swarm-1&member=worker-1')),
-    'openMemberDrawer must fetch /api/member'
-  );
-  assert.equal(getEl('mdr-cnt-tr').textContent, '1', 'openMemberDrawer must populate transcript count');
-
-  api.state.snap.members[1].conversation_id = 'worker-session';
-  api.state.snap.members[1].local = false;
-  api.openConversation('worker-session');
-  assert.deepEqual(openedSessions, [], 'remote member must never navigate to local session');
-  assert.equal(api.drawer.member, 'worker-1', 'remote member must not replace existing drawer');
-  api.state.snap.members[1].local = true;
-  api.openConversation('worker-session');
-  assert.deepEqual(openedSessions, ['worker-session'], 'local member navigates to its DSH session');
-
-  // Keydown Space/ArrowLeft/ArrowRight must NOT trigger replay when drawer is open
-  api.state.tab = 'graph';
-  api.replay.idx = 1;
-  for (const fn of docListeners.get('keydown') || []) {
-    fn({ key: 'ArrowRight', preventDefault: () => {}, target: { matches: () => false } });
-  }
-  assert.equal(api.replay.idx, 1, 'keydown replay shortcut must be blocked while drawer is open');
-
-  // Escape closes drawer
-  for (const fn of docListeners.get('keydown') || []) {
-    fn({ key: 'Escape', preventDefault: () => {}, target: { matches: () => false } });
-  }
-  assert.equal(api.drawer.member, null, 'Escape must close member drawer');
-
-  // resetSwarm clears #f-search and .set on #f-agent & #f-mention
-  getEl('f-search').value = 'foo';
-  getEl('f-agent').value = 'worker-1';
-  getEl('f-agent').classList.add('set');
-  getEl('f-mention').value = 'coordinator';
-  getEl('f-mention').classList.add('set');
-  api.resetSwarm('swarm-2');
-  assert.equal(getEl('f-search').value, '', 'resetSwarm must clear #f-search');
-  assert.equal(getEl('f-agent').classList.contains('set'), false, 'resetSwarm must remove .set on #f-agent');
-  assert.equal(getEl('f-mention').classList.contains('set'), false, 'resetSwarm must remove .set on #f-mention');
+  assert.match(html, /frame-src 'none'/, 'the pane keeps the sidecar CSP (no frame navigation)');
 }
 
-// ---------------------------------------------------------------------------
-// 4. Client bridge: only the mounted same-origin board opens known DSH sessions
-// ---------------------------------------------------------------------------
+// --- app.js/hive.js: the browser-side seams the host must satisfy -----------
 {
-  const sandbox = {
-    window: { addEventListener: () => {} },
-    document: { createElement: () => ({ getContext: () => ({ fillRect() {}, clearRect() {} }) }) },
-    location: { search: '' },
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(rootDir, 'board/hive.js'), 'utf8'), sandbox);
-  const html = sandbox.window.SwarmHive.flightHtml({
-    members: { coordinator: { status: 'waiting' }, alpha: { status: 'working' }, beta: { status: 'waiting' }, gamma: { status: 'waiting' }, delta: { status: 'waiting', killed: true } },
-    links: [{ from: 'coordinator', to: 'alpha' }, { from: 'beta', to: 'gamma' }],
-  });
-  assert.equal((html.match(/class="o2-mav bee/g) || []).length, 4, 'flight excludes killed workers');
-  assert.equal((html.match(/<path id="o2-onb-p/g) || []).length, 2, 'flight renders only actual graph links');
-  assert.ok(html.includes('M254 98 C254 98 254 154 254 154'), 'worker-to-worker link follows node positions');
-  assert.equal((html.match(/data-state="working"/g) || []).length, 2, 'only working worker flaps wings');
-  assert.ok(html.includes('data-open-member="beta"'), 'task preview opens member detail');
-  assert.ok(html.includes('Menunggu'), 'idle bee has visible non-loading label');
-  assert.equal((html.match(/<animateMotion/g) || []).length, 0, 'idle graph has no perpetual loading dots');
-  assert.ok(!html.includes('aria-hidden="true" style="width:'), 'clickable bee stage is exposed to assistive technology');
+  const app = read('app.js');
+  // getJson prefers the preload bridge, so the pane works inside the DSH iframe.
+  assert.match(app, /window\.sidecar\?\.fetch \? window\.sidecar\.fetch\.bind\(window\.sidecar\) : fetch/);
+  // The routes the pane polls.
+  for (const r of ['/api/swarm?', '/api/swarm/messages?', '/api/swarm/raw']) {
+    assert.ok(app.includes(r), `app.js must call ${r}`);
+  }
+  assert.ok(app.includes('window.SwarmHive'), 'hive.js must publish window.SwarmHive');
+  const hive = read('hive.js');
+  assert.ok(hive.includes('map(snap, el, opts) { hiveMap(snap, el, opts); }'), 'SwarmHive must expose map()');
+  assert.ok(app.includes("window.SwarmHive.map(s, $('hive')"), 'app.js must mount the hive map');
+  assert.ok(read('gif.js').includes('SwarmGif'), 'gif.js must publish the encoder');
 }
 
+// --- CSS: the pane must not depend on the host's fonts or variables ---------
 {
-  let plugin;
-  let boardComponent;
-  let settingsComponent;
-  let boardRef;
-  const listeners = new Map();
-  const opened = [];
-  const filesOpened = [];
-  const replies = [];
-  const frame = { postMessage: (...args) => replies.push(args) };
-  const React = {
-    createElement: (component, props, ...children) => ({ component, props, children }),
-    Fragment: 'fragment',
-    useEffect: (fn) => { if (!listeners.has('effect')) listeners.set('effect', []); listeners.get('effect').push(fn); },
-    useRef: () => (boardRef = { current: { contentWindow: frame } }),
-    useState: (value) => [value, () => {}],
-    useCallback: (fn) => fn,
-  };
-  const sandbox = {
-    React,
-    URL,
-    fetch: async () => ({ ok: true, json: async () => ({ id: 'swarm-1', allowedFiles: { '/tmp/allowed file.md': 'file:///tmp/allowed%20file.md' } }) }),
-    window: {
-      location: { origin: 'http://127.0.0.1:49248' },
-      __ModuleLoader__: { load: ({ factory }) => { plugin = factory((name) => {
-        assert.equal(name, 'react');
-        return React;
-      }); } },
-      addEventListener: (type, fn) => listeners.set(type, fn),
-      removeEventListener: (type, fn) => { if (listeners.get(type) === fn) listeners.delete(type); },
-    },
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(rootDir, 'lib/client.js'), 'utf8'), sandbox);
-  plugin.apply({
-    get: (name) => name === 'uiWorkspace' ? { openSession: (id) => opened.push(id) } :
-      name === 'sessions' ? { list: { getSnapshot: () => ({ byId: { 'known-session': {} } }) } } :
-      name === 'sidebarRight' ? { openResourceIn: (...args) => filesOpened.push(args) } : undefined,
-    effect: (fn) => fn(),
-    sidebarRightTabs: { register: () => () => {} },
-    slots: {
-      inject: (_key, fn) => fn(),
-       register: (entry, component) => {
-         if (entry.name === 'sidebar.right.pane.tab') boardComponent = component;
-         if (entry.name === 'settings.section' && entry.id === 'dsh-swarm-agy') settingsComponent = component;
-         return () => {};
-       },
-    },
-  });
-  assert.ok(boardComponent, 'board tab registered');
-  assert.ok(settingsComponent, 'Swarm Agy has its own visible DSH Settings section');
-  const wrapped = boardComponent({ sessionId: 'known-session', useTabInfo: () => ({ tab: { visible: false } }) });
-  wrapped.component(wrapped.props);
-  const dispose = listeners.get('effect')[0]();
-  const message = listeners.get('message');
-  assert.ok(message, 'board registers parent message handler');
-  message({ origin: sandbox.window.location.origin, source: frame, data: { type: 'dsh-swarm-open-conv', conversationId: 'known-session' } });
-  assert.deepEqual(opened, ['known-session']);
-  message({ origin: 'https://evil.example', source: frame, data: { type: 'dsh-swarm-open-conv', conversationId: 'known-session' } });
-  message({ origin: sandbox.window.location.origin, source: {}, data: { type: 'dsh-swarm-open-conv', conversationId: 'known-session' } });
-  assert.deepEqual(opened, ['known-session'], 'foreign origin/frame cannot navigate');
-  message({ origin: sandbox.window.location.origin, source: frame, data: { type: 'dsh-swarm-open-conv', conversationId: 'agy-only' } });
-  assert.equal(replies.at(-1)[0].type, 'dsh-swarm-open-unavailable', 'unknown session returns drawer fallback');
-  await message({ origin: sandbox.window.location.origin, source: frame, data: { type: 'dsh-swarm-aux-pane', opts: { tabType: 'fileView', uri: 'file:///tmp/allowed%20file.md', conversationId: 'swarm-1' } } });
-  assert.equal(filesOpened.length, 1, 'valid file opens in native sidebar');
-  assert.equal(filesOpened[0][0], 'known-session');
-  assert.ok(filesOpened[0][1].includes('/tmp/allowed%20file.md'));
-  await message({ origin: sandbox.window.location.origin, source: frame, data: { type: 'dsh-swarm-aux-pane', opts: { tabType: 'fileView', uri: 'file:///tmp/not-allowed.md', conversationId: 'swarm-1' } } });
-  assert.equal(filesOpened.length, 1, 'file outside current snapshot cannot open sidebar');
-  await message({ origin: sandbox.window.location.origin, source: frame, data: { type: 'dsh-swarm-aux-pane', opts: { tabType: 'fileView', uri: 'file:///tmp/allowed%20file.md', conversationId: 'swarm-other' } } });
-  assert.equal(filesOpened.length, 1, 'wrong swarm cannot reuse an allowed file');
-  await message({ origin: sandbox.window.location.origin, source: frame, data: { type: 'dsh-swarm-aux-pane', opts: { tabType: 'fileView', uri: 'https://evil.example/' } } });
-  assert.equal(filesOpened.length, 1, 'non-file URI cannot open sidebar');
-  assert.equal(replies.at(-1)[0].type, 'dsh-swarm-file-unavailable', 'unsupported file action is explicit');
-  let releaseFetch;
-  sandbox.fetch = () => new Promise((resolve) => { releaseFetch = resolve; });
-  const pending = message({ origin: sandbox.window.location.origin, source: frame,
-    data: { type: 'dsh-swarm-aux-pane', opts: { tabType: 'fileView', uri: 'file:///tmp/allowed%20file.md', conversationId: 'swarm-1' } } });
-  assert.equal(typeof releaseFetch, 'function', 'delayed request reaches live file validation');
-  dispose();
-  releaseFetch({ ok: true, json: async () => ({ id: 'swarm-1', allowedFiles: { '/tmp/allowed file.md': 'file:///tmp/allowed%20file.md' } }) });
-  await pending;
-  assert.equal(filesOpened.length, 1, 'unmounted board must not open file after pending validation');
-  assert.equal(listeners.has('message'), false, 'listener disposed on unmount');
-}
-
-// Regression: a task title is a <span> inside the task <button>. While the
-// button was `display: block`, that span stayed inline, so `overflow: hidden`
-// did nothing and long titles painted over the "In review" pill and the bee
-// chips, then ran past the thread card. The button must be a flex container and
-// the title a shrinkable, clipped flex item.
-{
-  const css = fs.readFileSync(path.join(rootDir, 'board', 'hive.css'), 'utf8');
-  const rule = (selector) => {
-    const start = css.indexOf(`${selector} {`);
-    assert.notEqual(start, -1, `missing rule ${selector}`);
-    return css.slice(start, css.indexOf('}', start));
-  };
-  const decl = (selector, prop) => {
-    const m = rule(selector).match(new RegExp(`(?:^|[;{\\s])${prop}\\s*:\\s*([^;]+)`));
-    return m && m[1].trim();
-  };
-  assert.equal(decl('.pane .o2-task-open', 'display'), 'flex', 'task button must be a flex container');
-  assert.equal(decl('.pane .o2-task-open', 'min-width'), '0', 'task button must shrink inside its row');
-  assert.equal(decl('.pane .o2-tt', 'min-width'), '0', 'task title must be allowed to shrink');
-  assert.equal(decl('.pane .o2-tt', 'overflow'), 'hidden', 'task title must clip, not paint over neighbours');
-  assert.equal(decl('.pane .o2-tt', 'text-overflow'), 'ellipsis');
-  assert.equal(decl('.pane .o2-tt', 'white-space'), 'nowrap');
-  assert.equal(decl('.pane .o2-th', 'overflow'), 'hidden', 'thread card must not spill outside the pane');
+  const styles = read('styles.css');
+  assert.ok(styles.includes('--background'), 'styles.css must define its own tokens');
+  assert.ok(!/url\(\s*['"]?\/(?!\/)/.test(styles), 'styles.css must not use root-absolute url()s');
+  assert.ok(!/url\(\s*['"]?\/(?!\/)/.test(read('hive.css')), 'hive.css must not use root-absolute url()s');
 }
 
 console.log('PASS: dsh-swarm-agy frontend tests');

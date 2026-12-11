@@ -104,7 +104,6 @@
             <div id="agents" class="agents" data-testid="swarm-agents" role="group" aria-label="Show or hide each member's posts"></div>
           </div>
         </div>
-        <div id="earlier-banner" class="earlier-banner" data-testid="swarm-earlier-banner" role="button" tabindex="0" hidden>Load older posts</div>
         <div id="feed" class="feed" data-testid="swarm-feed" aria-live="polite" aria-relevant="additions"></div>
         <button id="jump-latest" type="button" class="jump hidden" data-testid="swarm-jump-latest">
           <svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v9.5M4 9l4 4 4-4"/></svg>Latest
@@ -134,9 +133,6 @@
             </div>
             <input id="replay-slider" class="slider" type="range" min="0" max="0" value="0" aria-label="Replay position" title="Scrub through board posts">
             <button id="replay-live" type="button" class="pill-btn on" title="Show everything and follow live" aria-pressed="true"><span class="live-dot" aria-hidden="true"></span>Live</button>
-            <button id="graph-export-gif" type="button" class="pill-btn" title="Export the graph replay as an animated GIF" data-testid="swarm-graph-export-gif">
-              <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7M5 6.5 8 9.5l3-3M3 12.5h10"/></svg><span id="graph-export-gif-label">GIF</span>
-            </button>
           </div>
           <div class="player-row sub">
             <span id="replay-label" class="replay-label"></span>
@@ -162,11 +158,14 @@
               <option value="4">4×</option>
               <option value="8">8×</option>
             </select></span>
+            <button id="graph-export-gif" type="button" class="ghost-btn sm export-gif-btn" title="Export graph replay as an animated GIF" data-testid="swarm-graph-export-gif">
+              <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3"/><path d="M3 12.5h10"/></svg><span id="graph-export-gif-label">Export GIF</span>
+            </button>
           </div>
         </div>
         <div id="hive" data-testid="swarm-hive"></div>
-        <svg id="graph" class="graph hidden" data-testid="swarm-graph" preserveAspectRatio="xMidYMin meet" role="img" aria-label="Who @mentions whom"></svg>
-        <div class="graph-legend hidden" aria-hidden="true">
+        <svg id="graph" class="graph" data-testid="swarm-graph" preserveAspectRatio="xMidYMin meet" role="img" aria-label="Who @mentions whom"></svg>
+        <div class="graph-legend" aria-hidden="true">
           <span class="legend-item"><svg width="22" height="8" viewBox="0 0 24 8"><path d="M1 4h18" class="lg-solid"/><path d="M17 1l5 3-5 3z" class="lg-head"/></svg>@mention, width = count</span>
           <span class="legend-item"><svg width="22" height="8" viewBox="0 0 24 8"><path d="M1 4h18" class="lg-dash"/><path d="M17 1l5 3-5 3z" class="lg-head"/></svg>via @all</span>
           <span class="legend-item"><svg width="16" height="10" viewBox="0 0 16 10"><rect x="1" y="1" width="14" height="8" rx="4" class="lg-ring"/></svg>posted with no mention</span>
@@ -212,30 +211,6 @@
     </div>
   </section>
 
-  <div id="member-drawer" class="mdr-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mdr-title">
-    <div class="mdr-panel">
-      <div class="mdr-head">
-        <div class="mdr-head-info">
-          <h2 id="mdr-title" class="mdr-title"></h2>
-          <div id="mdr-sub" class="mdr-sub"></div>
-        </div>
-        <div class="mdr-head-actions">
-          <button id="mdr-filter-btn" type="button" class="ghost-btn mdr-action-btn" title="Filter member ini di Board">Filter di Board</button>
-          <button id="mdr-close" type="button" class="ghost-btn mdr-close" aria-label="Tutup" title="Tutup (Esc)">✕</button>
-        </div>
-      </div>
-      <div class="mdr-tabs" role="tablist">
-        <button type="button" class="mdr-tab on" data-mdrtab="responses" aria-selected="true">Responses <span id="mdr-cnt-res" class="mdr-cnt"></span></button>
-        <button type="button" class="mdr-tab" data-mdrtab="mentions" aria-selected="false">Mentions <span id="mdr-cnt-men" class="mdr-cnt"></span></button>
-        <button type="button" class="mdr-tab" data-mdrtab="transcript" aria-selected="false">Transcript <span id="mdr-cnt-tr" class="mdr-cnt"></span></button>
-      </div>
-      <div id="mdr-body" class="mdr-body"></div>
-    </div>
-  </div>
-
-  <div id="toast" class="toast hidden" role="status" aria-live="polite" data-testid="swarm-toast"></div>
-
-  <script src="./hive.js"></script>
   <div id="gif-modal" class="gif-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gif-modal-title" data-testid="swarm-gif-modal">
     <div class="gif-modal-card">
       <div class="gif-modal-head">
@@ -257,7 +232,11 @@
       </div>
     </div>
   </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite" data-testid="swarm-toast"></div>
+
   <script src="./gif.js"></script>
+  <script src="./hive.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
